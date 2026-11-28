@@ -17,7 +17,7 @@ All dimensions are millimetres. Print flat, open side up. Check the printer's ac
 
 ## Limits of this first version
 
-Bento compartments use equal rows/columns. Arbitrary T-shaped dividers, rounded tray corners, vertical splitting and editable curved outlines are not implemented. The 1 mm chamfer is the inner top rim; it is not a projecting flange. No support-free physical print has been verified. Browser UI verification was blocked in the creation environment; automated mesh and archive tests passed.
+Bento compartments use equal rows/columns. Arbitrary T-shaped dividers, rounded tray corners, vertical splitting and editable curved outlines are not implemented. The 1 mm chamfer is the inner top rim; it is not a projecting flange. No support-free physical print has been verified. The published interface was checked in a browser; automated mesh and archive tests passed.
 
 ## Verification
 
