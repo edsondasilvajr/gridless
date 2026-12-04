@@ -9,9 +9,26 @@ function transform(old,action,dx,dy,others,W,D,threshold=6,gap=0){
  let left=old.x,right=old.x+old.w,top=old.y,bottom=old.y+old.d,guides=[];
  if(action==='move'){left+=dx;right+=dx;top+=dy;bottom+=dy;}
  else{if(action.includes('w'))left=Math.min(right-20,left+dx);if(action.includes('e'))right=Math.max(left+20,right+dx);if(action.includes('n'))top=Math.min(bottom-20,top+dy);if(action.includes('s'))bottom=Math.max(top+20,bottom+dy);}
- function snap(a,b,lowTargets,highTargets,axis,low,high){let best=null;for(const [edge,v,targets] of [['low',a,lowTargets],['high',b,highTargets]]){if(action!=='move'&&!action.includes(edge==='low'?low:high))continue;for(const t of targets){const delta=t-v;if(Math.abs(delta)<=threshold&&(!best||Math.abs(delta)<Math.abs(best.delta)))best={delta,value:t,edge};}}if(best&&threshold>0){let aa=a,bb=b;if(action==='move'){aa+=best.delta;bb+=best.delta;}else if(best.edge==='low')aa+=best.delta;else bb+=best.delta;if(bb-aa>=20){a=aa;b=bb;guides.push({axis,value:best.value});}}return [a,b];}
- [left,right]=snap(left,right,[0,W,...others.flatMap(r=>[r.x,r.x+r.w+gap])],[0,W,...others.flatMap(r=>[r.x-gap,r.x+r.w])],'x','w','e');
- [top,bottom]=snap(top,bottom,[0,D,...others.flatMap(r=>[r.y,r.y+r.d+gap])],[0,D,...others.flatMap(r=>[r.y-gap,r.y+r.d])],'y','n','s');
+ function snap(a,b,axis,low,high){
+ const isX=axis==='x',cross0=isX?top:left,cross1=isX?bottom:right,limit=isX?W:D;
+ const candidates=[];for(const [edge,v] of [['low',a],['high',b]]){
+ if(action!=='move'&&!action.includes(edge==='low'?low:high))continue;
+ const targets=[{value:edge==='low'?0:limit,priority:0}];
+ for(const q of others){const q0=isX?q.x:q.y,q1=q0+(isX?q.w:q.d),p0=isX?q.y:q.x,p1=p0+(isX?q.d:q.w);
+ const adjacent=intersects(cross0-gap,cross1+gap,p0,p1);
+ if(adjacent)targets.push({value:edge==='low'?q1+gap:q0-gap,priority:0});
+ else targets.push({value:edge==='low'?q0:q1,priority:1});}
+ for(const t of targets){const delta=t.value-v;if(Math.abs(delta)<=threshold)candidates.push({...t,delta,edge});}}
+ candidates.sort((a,b)=>Math.abs(a.delta)-Math.abs(b.delta)||a.priority-b.priority);
+ if(threshold>0)for(const c of candidates){let aa=a,bb=b;if(action==='move'){aa+=c.delta;bb+=c.delta;}else if(c.edge==='low')aa+=c.delta;else bb+=c.delta;if(bb-aa<20)continue;
+ const r=isX?{x:aa,y:top,w:bb-aa,d:bottom-top}:{x:left,y:aa,w:right-left,d:bb-aa};
+ const original=isX?{x:a,y:top,w:b-a,d:bottom-top}:{x:left,y:a,w:right-left,d:b-a};
+ // Never introduce a conflict with a previously clear neighbour.
+ if(others.some(q=>tooClose(r,q,gap)&&!tooClose(original,q,gap)))continue;
+ guides.push({axis,value:c.value});return [aa,bb];}
+ return [a,b];}
+ [left,right]=snap(left,right,'x','w','e');
+ [top,bottom]=snap(top,bottom,'y','n','s');
  return {rect:{...old,x:round(left),y:round(top),w:round(right-left),d:round(bottom-top)},guides};
 }
 function expand(r,edge,others,W,D,gap=0){
