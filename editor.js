@@ -1,4 +1,5 @@
 /* Layout operations shared by the UI and regression tests. Millimetres. */
+// Tray spacing and alignment are expressed in millimetres.
 (function(root){
 'use strict';
 const round=n=>Math.round(n*1000)/1000;
