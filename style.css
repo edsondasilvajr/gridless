@@ -3,3 +3,5 @@
 
 /* Keep project actions usable on narrow screens. */
 @media(max-width:760px){header{height:auto;min-height:86px;flex-wrap:wrap}.header-actions{flex-wrap:wrap;justify-content:flex-end}.header-actions button{font-size:.875rem}.canvas-hint{padding:0 12px}.canvas-label{letter-spacing:.7px}.help,.printing-note{font-size:.875rem}}
+
+.selected-fields{grid-template-columns:repeat(3,minmax(0,1fr))}#dividerList{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0}#applyGrid{margin-top:12px}@media(max-width:760px){.selected-fields{grid-template-columns:1fr 1fr}.section-head{flex-wrap:wrap;gap:12px}}

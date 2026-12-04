@@ -18,5 +18,13 @@ function entries(blob){return blob.arrayBuffer().then(buf=>{const b=Buffer.from(
  for(const [name,b] of Object.entries(files))if(name.endsWith('.stl')){const count=b.readUInt32LE(80);assert.equal(b.length,84+50*count);for(let i=0;i<count;i++)for(let j=0;j<12;j++)assert(Number.isFinite(b.readFloatLE(84+50*i+4*j)));}
  assert(/\d{4}-\d{2}-\d{2}/.test(downloads.at(-1).name));
  element('example').onclick();assert.equal(element('tw').value,220);
+ element('th').value=95;element('th').onchange();assert.equal(element('th').value,80);
+ element('th').value=35;element('th').onchange();element('format').value='3mf';await element('export').onclick();files=await entries(downloads.at(-1).blob);project=JSON.parse(files['Metadata/project.json']);assert.equal(project.trays[0].height,35);
+ let restored=vm.runInContext('hydrate('+JSON.stringify(project)+')',context);assert.equal(restored.trays[0].height,35);
+ element('bento').onclick();element('applyGrid').onclick();element('dl').value=200;element('dl').onchange();element('dx').value=300;element('dx').onchange();await element('export').onclick();files=await entries(downloads.at(-1).blob);project=JSON.parse(files['Metadata/project.json']);assert.equal(project.dividers[0].length,200);assert.equal(project.dividers[0].x,300);restored=vm.runInContext('hydrate('+JSON.stringify(project)+')',context);assert.equal(restored.dividers[0].length,200);
+ element('drawerHeight').value=30;element('drawerHeight').onchange();assert.equal(element('height').value,30);element('individual').onclick();assert.equal(element('th').value,30);
+ element('example').onclick();element('trayGap').value=2;element('trayGap').onchange();assert.equal(element('export').disabled,true);
+ element('example').onclick();element('tw').value=180;element('tw').onchange();const edgeEvent={pointerId:1,clientX:100,clientY:100,target:{closest:s=>s==='[data-action]'?{dataset:{action:'e'}}:s==='[data-tray]'?{dataset:{tray:'0'}}:null}};element('layout').onpointerdown(edgeEvent);element('layout').onpointerup();element('layout').onpointerdown(edgeEvent);element('layout').onpointerup();assert.equal(element('tw').value,221);
+ console.log('PASS new app height limits, height/divider 3MF metadata and reopening, drawer reduction, gap validation and pointer double-click.');
  console.log('PASS app initialization, 8 resize handles, invalid state highlighting/export lock, edited layout in STL ZIP and 3MF, 10 mesh objects, XML indices, binary STL records, timestamped exports and example restore.');
 })().catch(e=>{console.error(e);process.exitCode=1});

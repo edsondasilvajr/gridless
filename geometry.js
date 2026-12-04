@@ -35,6 +35,8 @@ function blank(w,d,h,t,base,lip){let solid=box(0,0,0,w,d,h);solid=difference(sol
  solid=difference(solid,triPrism([w-t,t,h-c],[w-t,t,h],[w-t,t-c,h],[-(w-2*t),0,0]));
  solid=difference(solid,triPrism([t,d-t,h-c],[t,d-t,h],[t,d-t+c,h],[w-2*t,0,0]));
  }return solid;}
+function dividers(s){if(Array.isArray(s.dividers))return s.dividers;const W=s.width-2*s.clearance,D=s.depth-2*s.clearance,out=[];for(let i=1;i<s.cols;i++)out.push({axis:'v',x:W*i/s.cols,y:s.wall,length:D-2*s.wall});for(let i=1;i<s.rows;i++)out.push({axis:'h',x:s.wall,y:D*i/s.rows,length:W-2*s.wall});return out;}
+function trayHeight(s,r){return r.height??s.height;}
 function validate(s){const errors=[];for(const k of ['width','depth','height','bedX','bedY','bedZ','wall','base'])if(!Number.isFinite(s[k])||s[k]<=0)errors.push('Invalid '+k);if(errors.length)return errors;
  if(s.width>1500||s.depth>1500||s.height>500)errors.push('Maximum drawer size: 1500 × 1500 × 500 mm.');
  if(s.wall<1||s.wall>6||s.base<1||s.base>6)errors.push('Wall and base thickness must be 1–6 mm.');
@@ -48,21 +50,23 @@ function validate(s){const errors=[];for(const k of ['width','depth','height','b
  if(s.height>s.bedZ)errors.push('Organizer is taller than the printer Z limit. Reduce its height.');
  if(s.height<=s.base+2)errors.push('Height must exceed the base by more than 2 mm.');
  const W=s.width-2*s.clearance,D=s.depth-2*s.clearance;if(W<20||D<20)errors.push('Usable drawer dimensions must exceed 20 mm.');
- if(s.mode==='individual')s.trays.forEach((r,i)=>{if(![r.x,r.y,r.w,r.d].every(Number.isFinite)||r.w<20||r.d<20||r.x<0||r.y<0||r.x+r.w>W+EPS||r.y+r.d>D+EPS)errors.push('Tray '+(i+1)+' is outside the drawer or too small.');for(let j=0;j<i;j++){let q=s.trays[j];if(r.x<q.x+q.w-EPS&&r.x+r.w>q.x+EPS&&r.y<q.y+q.d-EPS&&r.y+r.d>q.y+EPS)errors.push('Trays '+(j+1)+' and '+(i+1)+' overlap.');}});
+ if(!Number.isFinite(s.trayGap??0)||(s.trayGap??0)<0||(s.trayGap??0)>20)errors.push('Tray gap must be 0–20 mm.');
+ if(s.mode==='individual')s.trays.forEach((r,i)=>{const h=trayHeight(s,r);if(!Number.isFinite(h)||h<=s.base+2||h>Math.min(s.drawerHeight??500,s.bedZ))errors.push('Tray '+(i+1)+' height must exceed the base by 2 mm and fit the drawer / printer.');if(![r.x,r.y,r.w,r.d].every(Number.isFinite)||r.w<20||r.d<20||r.x<0||r.y<0||r.x+r.w>W+EPS||r.y+r.d>D+EPS)errors.push('Tray '+(i+1)+' is outside the drawer or too small.');for(let j=0;j<i;j++){let q=s.trays[j];const gap=s.trayGap??0;if(r.x<q.x+q.w+gap-EPS&&r.x+r.w>q.x-gap+EPS&&r.y<q.y+q.d+gap-EPS&&r.y+r.d>q.y-gap+EPS)errors.push('Trays '+(j+1)+' and '+(i+1)+' overlap or are closer than the tray gap.');}});
  if(s.mode==='individual'&&!s.trays.length)errors.push('Add at least one tray.');
- if(s.mode==='bento'&&(!Number.isInteger(s.cols)||!Number.isInteger(s.rows)||s.cols<1||s.rows<1||s.cols>8||s.rows>8||W/s.cols<20||D/s.rows<20))errors.push('Use 1–8 rows/columns with cells at least 20 mm wide.');return errors;
+ if(s.mode==='bento'&&!Array.isArray(s.dividers)&&(!Number.isInteger(s.cols)||!Number.isInteger(s.rows)||s.cols<1||s.rows<1||s.cols>8||s.rows>8||W/s.cols<20||D/s.rows<20))errors.push('Use 1–8 rows/columns with cells at least 20 mm wide.');if(s.mode==='bento'){if(s.dividers!==undefined&&!Array.isArray(s.dividers))errors.push('Invalid dividers.');else{const ds=dividers(s);if(ds.length>40)errors.push('Maximum 40 dividers.');ds.forEach((r,i)=>{const v=r.axis==='v',hw=s.wall/2;if(!['v','h'].includes(r.axis)||![r.x,r.y,r.length].every(Number.isFinite)||r.length<10||(v?(r.x-hw<s.wall-EPS||r.x+hw>W-s.wall+EPS||r.y<s.wall-EPS||r.y+r.length>D-s.wall+EPS):(r.y-hw<s.wall-EPS||r.y+hw>D-s.wall+EPS||r.x<s.wall-EPS||r.x+r.length>W-s.wall+EPS)))errors.push('Divider '+(i+1)+' is outside the inner organizer or too short.');});}}
+ return errors;
 }
 function jointSettings(s){return {depth:s.jointDepth??10,ratio:(s.jointWidth??40)/100};}
 function layout(s){let W=s.width-2*s.clearance,D=s.depth-2*s.clearance;const objects=s.mode==='individual'?s.trays:[{x:0,y:0,w:W,d:D}];return objects.map((r,i)=>({...r,index:i,nx:Math.max(1,Math.ceil(r.w/(s.bedX-2-(s.joints?jointSettings(s).depth:0)-(s.wallTabs?6:0)))),ny:Math.max(1,Math.ceil(r.d/(s.bedY-2-(s.joints?jointSettings(s).depth:0)-(s.wallTabs?6:0))))}));}
 function generate(s){const errors=validate(s);if(errors.length)throw Error(errors.join('\n'));let parts=[];
- for(const r of layout(s)){let solid=blank(r.w,r.d,s.height,s.wall,s.base,s.lip);if(s.mode==='bento'){for(let i=1;i<s.cols;i++)solid=union(solid,box(r.w*i/s.cols-s.wall/2,s.wall,s.base,s.wall,r.d-2*s.wall,s.height-s.base));for(let i=1;i<s.rows;i++)solid=union(solid,box(s.wall,r.d*i/s.rows-s.wall/2,s.base,r.w-2*s.wall,s.wall,s.height-s.base));}
+ for(const r of layout(s)){const H=s.mode==='individual'?trayHeight(s,r):s.height;let solid=blank(r.w,r.d,H,s.wall,s.base,s.lip);if(s.mode==='bento')for(const d of dividers(s)){const v=d.axis==='v';solid=union(solid,box(d.x-(v?s.wall/2:0),d.y-(v?0:s.wall/2),s.base,v?s.wall:d.length,v?d.length:s.wall,H-s.base));}
  for(let iy=0;iy<r.ny;iy++)for(let ix=0;ix<r.nx;ix++){
  let x0=r.w*ix/r.nx,x1=r.w*(ix+1)/r.nx,y0=r.d*iy/r.ny,y1=r.d*(iy+1)/r.ny,g=s.tolerance/2;
- let clip=box(x0+(ix?g:0),y0+(iy?g:0),-1,x1-x0-(ix?g:0)-(ix<r.nx-1?g:0),y1-y0-(iy?g:0)-(iy<r.ny-1?g:0),s.height+2),p=intersection(solid,clip);
+ let clip=box(x0+(ix?g:0),y0+(iy?g:0),-1,x1-x0-(ix?g:0)-(ix<r.nx-1?g:0),y1-y0-(iy?g:0)-(iy<r.ny-1?g:0),H+2),p=intersection(solid,clip);
  // Through-base dovetails: assembled vertically; clearance belongs to the female socket.
  const tab=(axis,edge,center,extra)=>{const span=axis==='x'?y1-y0:x1-x0, half=Math.min(span*jointSettings(s).ratio/2,(span-2*s.wall-4)/2), depth=jointSettings(s).depth;let pts=[[-1,-half*.65],[depth,-half],[depth,half],[-1,half*.65]];
  // Offset each convex edge by the requested perpendicular clearance.
- if(extra){const lines=pts.map((p,i)=>{const q=pts[(i+1)%pts.length],dx=q[0]-p[0],dy=q[1]-p[1],len=Math.hypot(dx,dy),n=[dy/len,-dx/len];return {n,c:n[0]*p[0]+n[1]*p[1]+extra};});pts=lines.map((b,i)=>{const a=lines[(i+lines.length-1)%lines.length],det=a.n[0]*b.n[1]-a.n[1]*b.n[0];return [(a.c*b.n[1]-a.n[1]*b.c)/det,(a.n[0]*b.c-a.c*b.n[0])/det];});}let xy=pts.map(([u,v])=>axis==='x'?[edge+u,center+v]:[center-v,edge+u]);return prism(xy,-0.1,s.base+0.1);};
+ if(extra){const lines=pts.map((p,i)=>{const q=pts[(i+1)%pts.length],dx=q[0]-p[0],dy=q[1]-p[1],len=Math.hypot(dx,dy),n=[dy/len,-dx/len];return {n,c:n[0]*p[0]+n[1]*p[1]+extra};});pts=lines.map((b,i)=>{const a=lines[(i+lines.length-1)%lines.length],det=a.n[0]*b.n[1]-a.n[1]*b.n[0];return [(a.c*b.n[1]-a.n[1]*b.c)/det,(a.n[0]*b.c-a.c*b.n[0])/det];});}let xy=pts.map(([u,v])=>axis==='x'?[edge+u,center+v]:[center-v,edge+u]);return prism(xy,extra?-0.1:0,s.base+(extra?0.1:0));};
  if(s.joints){if(ix<r.nx-1)p=union(p,intersection(solid,tab('x',x1,(y0+y1)/2,0)));if(ix)p=difference(p,tab('x',x0,(y0+y1)/2,s.tolerance));if(iy<r.ny-1)p=union(p,intersection(solid,tab('y',y1,(x0+x1)/2,0)));if(iy)p=difference(p,tab('y',y0,(x0+x1)/2,s.tolerance));}
  // Optional 1 mm internal wall laps, 6 mm overlap and 0.5 mm corner chamfers.
  // The mating wall has a clearance recess; tabs stop above the base and below the rim.
@@ -70,7 +74,7 @@ function generate(s){const errors=validate(s);if(errors.length)throw Error(error
  const lap=(axis,edge,face,inward,extra=0)=>{let points=[[-6-extra,-.5-extra],[6+extra,-.5-extra],[6+extra,.5+extra],[5.5+extra,1+extra],[-5.5-extra,1+extra],[-6-extra,.5+extra]];
  let xy=points.map(([u,v])=>axis==='x'?[edge+u,face+inward*v]:[face+inward*v,edge+u]);
  let area=xy.reduce((a,p,i)=>a+p[0]*xy[(i+1)%xy.length][1]-xy[(i+1)%xy.length][0]*p[1],0);if(area<0)xy.reverse();
- return prism(xy,s.base+s.tolerance-extra,s.height-s.lip-1+extra);};
+ return prism(xy,s.base+s.tolerance-extra,H-s.lip-1+extra);};
  for(const [axis,lo,hi,idx,count,faces] of [['x',x0,x1,ix,r.nx,[[s.wall,1,iy===0],[r.d-s.wall,-1,iy===r.ny-1]]],['y',y0,y1,iy,r.ny,[[s.wall,1,ix===0],[r.w-s.wall,-1,ix===r.nx-1]]]])for(const [face,sign,active] of faces)if(active){if(idx<count-1)p=union(p,lap(axis,hi,face,sign));if(idx)p=difference(p,lap(axis,lo,face,sign,s.tolerance));}
  }
  // Return each piece in its own printable coordinate frame, plus assembly offset.
@@ -91,6 +95,6 @@ function zip(files){let chunks=[],central=[],offset=0;const enc=new TextEncoder(
  let size=central.reduce((s,a)=>s+a.length,0),end=new Uint8Array(22),e=new DataView(end.buffer);e.setUint32(0,0x06054b50,true);e.setUint16(8,files.length,true);e.setUint16(10,files.length,true);e.setUint32(12,size,true);e.setUint32(16,offset,true);let out=new Uint8Array(offset+size+22),o=0;for(let a of [...chunks,...central,end]){out.set(a,o);o+=a.length;}return out;
 }
 function threeMF(parts,assembled=false,project=null){let resources='',items='',x=0;parts.forEach((p,i)=>{let ts=triangles(p.polygons),vs=[],faces=[],map=new Map();for(let t of ts){let ids=t.map(v=>{let key=v.map(n=>n.toFixed(6)).join(',');if(!map.has(key)){map.set(key,vs.length);vs.push(v);}return map.get(key);});faces.push(`<triangle v1="${ids[0]}" v2="${ids[1]}" v3="${ids[2]}"/>`);}resources+=`<object id="${i+1}" type="model" name="${p.name}"><mesh><vertices>${vs.map(v=>`<vertex x="${v[0]}" y="${v[1]}" z="${v[2]}"/>`).join('')}</vertices><triangles>${faces.join('')}</triangles></mesh></object>`;let pos=assembled?p.offset:[x,0,0];items+=`<item objectid="${i+1}" transform="1 0 0 0 1 0 0 0 1 ${pos.join(' ')}"/>`;x+=p.size[0]+10;});return zip([...(project?[['Metadata/project.json',JSON.stringify(project,null,2)]]:[]),['[Content_Types].xml','<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="json" ContentType="application/json"/><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/></Types>'],['_rels/.rels','<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>'],['3D/3dmodel.model',`<?xml version="1.0" encoding="UTF-8"?><model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"><metadata name="Application">Gridless by Kakareco Lab</metadata><resources>${resources}</resources><build>${items}</build></model>`]]);}
-const API={validate,layout,generate,triangles,stl,zip,threeMF,box,prism,union,difference,intersection,blank};if(typeof module!=='undefined')module.exports=API;root.GridlessGeometry=API;
+const API={dividers,trayHeight,validate,layout,generate,triangles,stl,zip,threeMF,box,prism,union,difference,intersection,blank};if(typeof module!=='undefined')module.exports=API;root.GridlessGeometry=API;
 })(typeof window!=='undefined'?window:globalThis);
 
