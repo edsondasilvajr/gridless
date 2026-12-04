@@ -35,6 +35,52 @@ function blank(w,d,h,t,base,lip){let solid=box(0,0,0,w,d,h);solid=difference(sol
  solid=difference(solid,triPrism([w-t,t,h-c],[w-t,t,h],[w-t,t-c,h],[-(w-2*t),0,0]));
  solid=difference(solid,triPrism([t,d-t,h-c],[t,d-t,h],[t,d-t+c,h],[w-2*t,0,0]));
  }return solid;}
+
+// Rounded profiles are generated before splitting; all seam faces remain planar.
+function rounding(s,r){const t=s.wall,b=s.base,H=trayHeight(s,r),m=Math.min(r.w,r.d)/2;
+ const get=k=>r[k]??s[k]??0;
+ const corner=Math.max(0,Math.min(get('cornerRadius'),m-1));
+ const rim=Math.max(0,Math.min(get('rimRadius'),t/2,H-b));
+ const bottom=(r.bottomEnabled??s.bottomEnabled??false)?Math.max(0,Math.min(get('bottomRadius'),m-1,H-rim-1)):0;
+ return {corner,rim,bottom};}
+function roundedRing(w,d,z,inset,r){
+ const R=Math.max(0,Math.min(r,(Math.min(w,d)-2*inset)/2)),out=[];
+ // Fixed angular sampling, including square corners when radius is zero.
+ for(const [cx,cy,a] of [[w-inset-R,inset+R,-Math.PI/2],[w-inset-R,d-inset-R,0],[inset+R,d-inset-R,Math.PI/2],[inset+R,inset+R,Math.PI]])for(let i=0;i<=6;i++){
+ const q=a+i*Math.PI/12;out.push([cx+R*Math.cos(q),cy+R*Math.sin(q),z]);}
+ return out;}
+function roundedBlank(w,d,H,t,b,lip,opt){
+ const {corner:C,rim:T,bottom:B}=opt;
+ if(!C&&!T&&!B)return blank(w,d,H,t,b,lip);
+ const rings=[];
+ const push=(z,inset,r)=>rings.push(roundedRing(w,d,z,inset,r));
+ // External lower curve: circular profile, with first 45 degrees replaced
+ // by a printable 45-degree tangent segment. Interior follows an offset
+ // elliptical profile when base and wall thickness differ.
+ const R=B,innerX=Math.max(0,R-t),innerZ=Math.max(0,R-b);
+ if(R>0){
+ const u=R*(1-Math.SQRT1_2),z=R*(1-Math.SQRT1_2);
+ push(0,2*u,Math.max(0,C-2*u));
+ for(let i=0;i<=4;i++){let a=Math.PI/4+i*Math.PI/16;let off=R*(1-Math.sin(a)),zz=R*(1-Math.cos(a));push(zz,off,Math.max(0,C-off));}
+ }else push(0,0,C);
+ const topStart=H-T;
+ if(topStart>rings[rings.length-1][0][2]+EPS)push(topStart,0,C);
+ if(T>0){for(let i=1;i<=6;i++){let a=i*Math.PI/12,off=T*(1-Math.cos(a));push(H-T+T*Math.sin(a),off,Math.max(0,C-off));}
+ // top flat annulus then rounded inner rim
+ push(H,t-T,Math.max(0,C-t+T));
+ for(let i=5;i>=0;i--){let a=i*Math.PI/12,off=t-T*(1-Math.cos(a));push(H-T+T*Math.sin(a),off,Math.max(0,C-off));}
+ }else{push(H,0,C);push(H,t,Math.max(0,C-t));}
+ if(innerX>0&&innerZ>0){
+ if(H-T>b+innerZ+EPS)push(b+innerZ,t,Math.max(0,C-t));
+ for(let i=5;i>=0;i--){let a=i*Math.PI/12,off=t+innerX*(1-Math.sin(a));push(b+innerZ*(1-Math.cos(a)),off,Math.max(0,C-off));}
+ }else push(b,t,Math.max(0,C-t));
+ const ps=[],emit=v=>{const q=polygon(v);if(q)ps.push(q);};
+ const clean=ring=>ring.filter((v,i)=>Math.hypot(...sub(v,ring[(i+ring.length-1)%ring.length]))>EPS);
+ emit(clean(rings[0]).reverse());
+ for(let j=0;j<rings.length-1;j++){let a=rings[j],c=rings[j+1];for(let i=0;i<a.length;i++){let k=(i+1)%a.length;emit([a[i],a[k],c[k]]);emit([a[i],c[k],c[i]]);}}
+ emit(clean(rings[rings.length-1]));return ps;
+}
+
 function dividers(s){if(Array.isArray(s.dividers))return s.dividers;const W=s.width-2*s.clearance,D=s.depth-2*s.clearance,out=[];for(let i=1;i<s.cols;i++)out.push({axis:'v',x:W*i/s.cols,y:s.wall,length:D-2*s.wall});for(let i=1;i<s.rows;i++)out.push({axis:'h',x:s.wall,y:D*i/s.rows,length:W-2*s.wall});return out;}
 function trayHeight(s,r){return r.height??s.height;}
 function validate(s){const errors=[];for(const k of ['width','depth','height','bedX','bedY','bedZ','wall','base'])if(!Number.isFinite(s[k])||s[k]<=0)errors.push('Invalid '+k);if(errors.length)return errors;
@@ -59,7 +105,7 @@ function validate(s){const errors=[];for(const k of ['width','depth','height','b
 function jointSettings(s){return {depth:s.jointDepth??10,ratio:(s.jointWidth??40)/100};}
 function layout(s){let W=s.width-2*s.clearance,D=s.depth-2*s.clearance;const objects=s.mode==='individual'?s.trays:[{x:0,y:0,w:W,d:D}];return objects.map((r,i)=>({...r,index:i,nx:Math.max(1,Math.ceil(r.w/(s.bedX-2-(s.joints?jointSettings(s).depth:0)-(s.wallTabs?6:0)))),ny:Math.max(1,Math.ceil(r.d/(s.bedY-2-(s.joints?jointSettings(s).depth:0)-(s.wallTabs?6:0))))}));}
 function generate(s){const errors=validate(s);if(errors.length)throw Error(errors.join('\n'));let parts=[];
- for(const r of layout(s)){const H=s.mode==='individual'?trayHeight(s,r):s.height;let solid=blank(r.w,r.d,H,s.wall,s.base,s.lip);if(s.mode==='bento')for(const d of dividers(s)){const v=d.axis==='v';solid=union(solid,box(d.x-(v?s.wall/2:0),d.y-(v?0:s.wall/2),s.base,v?s.wall:d.length,v?d.length:s.wall,H-s.base));}
+ for(const r of layout(s)){const H=s.mode==='individual'?trayHeight(s,r):s.height;let solid=roundedBlank(r.w,r.d,H,s.wall,s.base,s.lip,rounding(s,r));if(s.mode==='bento')for(const d of dividers(s)){const v=d.axis==='v';solid=union(solid,box(d.x-(v?s.wall/2:0),d.y-(v?0:s.wall/2),s.base,v?s.wall:d.length,v?d.length:s.wall,H-s.base));}
  for(let iy=0;iy<r.ny;iy++)for(let ix=0;ix<r.nx;ix++){
  let x0=r.w*ix/r.nx,x1=r.w*(ix+1)/r.nx,y0=r.d*iy/r.ny,y1=r.d*(iy+1)/r.ny,g=s.tolerance/2;
  let clip=box(x0+(ix?g:0),y0+(iy?g:0),-1,x1-x0-(ix?g:0)-(ix<r.nx-1?g:0),y1-y0-(iy?g:0)-(iy<r.ny-1?g:0),H+2),p=intersection(solid,clip);
@@ -95,6 +141,6 @@ function zip(files){let chunks=[],central=[],offset=0;const enc=new TextEncoder(
  let size=central.reduce((s,a)=>s+a.length,0),end=new Uint8Array(22),e=new DataView(end.buffer);e.setUint32(0,0x06054b50,true);e.setUint16(8,files.length,true);e.setUint16(10,files.length,true);e.setUint32(12,size,true);e.setUint32(16,offset,true);let out=new Uint8Array(offset+size+22),o=0;for(let a of [...chunks,...central,end]){out.set(a,o);o+=a.length;}return out;
 }
 function threeMF(parts,assembled=false,project=null){let resources='',items='',x=0;parts.forEach((p,i)=>{let ts=triangles(p.polygons),vs=[],faces=[],map=new Map();for(let t of ts){let ids=t.map(v=>{let key=v.map(n=>n.toFixed(6)).join(',');if(!map.has(key)){map.set(key,vs.length);vs.push(v);}return map.get(key);});faces.push(`<triangle v1="${ids[0]}" v2="${ids[1]}" v3="${ids[2]}"/>`);}resources+=`<object id="${i+1}" type="model" name="${p.name}"><mesh><vertices>${vs.map(v=>`<vertex x="${v[0]}" y="${v[1]}" z="${v[2]}"/>`).join('')}</vertices><triangles>${faces.join('')}</triangles></mesh></object>`;let pos=assembled?p.offset:[x,0,0];items+=`<item objectid="${i+1}" transform="1 0 0 0 1 0 0 0 1 ${pos.join(' ')}"/>`;x+=p.size[0]+10;});return zip([...(project?[['Metadata/project.json',JSON.stringify(project,null,2)]]:[]),['[Content_Types].xml','<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="json" ContentType="application/json"/><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/></Types>'],['_rels/.rels','<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>'],['3D/3dmodel.model',`<?xml version="1.0" encoding="UTF-8"?><model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"><metadata name="Application">Gridless by Kakareco Lab</metadata><resources>${resources}</resources><build>${items}</build></model>`]]);}
-const API={dividers,trayHeight,validate,layout,generate,triangles,stl,zip,threeMF,box,prism,union,difference,intersection,blank};if(typeof module!=='undefined')module.exports=API;root.GridlessGeometry=API;
+const API={rounding,roundedBlank,dividers,trayHeight,validate,layout,generate,triangles,stl,zip,threeMF,box,prism,union,difference,intersection,blank};if(typeof module!=='undefined')module.exports=API;root.GridlessGeometry=API;
 })(typeof window!=='undefined'?window:globalThis);
 
