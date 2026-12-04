@@ -32,3 +32,14 @@ Source repository: https://github.com/edsondasilvajr/gridless
 ## Implementation
 
 Original BSP solid geometry and conforming triangulation; binary STL, ZIP CRC32 and core 3MF serialization; SVG plan editor; Canvas 3D renderer. No third-party runtime assets or network requests.
+
+
+## December 2026 update
+
+- Load **805 × 429 example** for the recovered eight-tray layout, with 80 mm drawer height, 65 mm tray height, 2 mm walls/base and a 256 × 256 mm print bed. This produces ten pieces. Existing browser projects are retained; the example button explicitly replaces the current layout.
+- Drag trays freely, including temporary overlap or movement outside the drawer. Invalid trays appear red and cannot be exported. Resize using all four edges and corners; snap aligns tray edges/corners and drawer bounds. Hold Alt to disable snapping. Numeric fields remain available.
+- Dovetails default to 40% of the seam span and 10 mm depth. The female socket is offset perpendicular to the male faces by the selected clearance (default 0.10 mm). Dovetails are confined to the base.
+- Optional internal wall tabs project 1 mm inside the tray, overlap 6 mm across print seams and have 0.5 mm chamfered corners. They mate with recessed walls and are independently selectable from base dovetails. The rim chamfer remains a separate control.
+- Every export regenerates geometry from a snapshot of the current layout. ZIP and 3MF include that exact project JSON, and filenames contain timestamps. Separate-piece 3MF requires arrangement in the slicer; it is not a prearranged Bambu multi-plate project.
+- `node test.js` checks mesh closure, winding, positive volume, build-volume bounds and zero collision between mating pieces for all four dovetail/tab combinations on the example. It also exercises the pure resize/snap operations. `node test-app.js` runs app/export integration with a minimal DOM adapter and parses the exported records. `unzip -t qa/drawer.3mf` and `unzip -t qa/drawer.zip` verify archive CRCs.
+- These checks validate digital geometry and exports, not physical printer fit. No physical print test has been performed. Local browser QA was unavailable in the restricted execution environment.

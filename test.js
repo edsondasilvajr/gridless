@@ -12,3 +12,20 @@ assert(G.validate({...base,mode:'individual',trays:[{x:0,y:0,w:100,d:100},{x:50,
 assert.throws(()=>G.generate({...base,bedX:20}));
 const ps=G.generate(base),xmlzip=G.threeMF(ps);fs.mkdirSync('qa',{recursive:true});fs.writeFileSync('qa/sample.3mf',xmlzip);fs.writeFileSync('qa/sample.stl',G.stl(ps[0]));
 console.log('PASS',tested,'closed, consistently wound meshes; positive volume; STL sizes; invalid inputs.');
+
+const fixture=require('./gridless-drawer-test.json'),E=require('./editor.js');
+for(const joints of [false,true])for(const wallTabs of [false,true]){
+ const s={...fixture,joints,wallTabs},ps=G.generate(s);assert.equal(ps.length,10);for(const p of ps)check(p,s);
+ for(let i=0;i<ps.length;i++)for(let j=0;j<i;j++)if(ps[i].tray===ps[j].tray){const world=p=>p.polygons.map(f=>({...f,v:f.v.map(v=>v.map((n,k)=>n+p.offset[k])) ,w:f.w+f.n.reduce((sum,n,k)=>sum+n*p.offset[k],0)}));const overlap=G.intersection(world(ps[i]),world(ps[j]));assert(Math.abs(volume(overlap))<1e-5,'Mating pieces intersect '+ps[i].name+' '+volume(overlap));}
+ console.log('PASS real drawer',ps.length,'pieces; joints',joints,'wall tabs',wallTabs,'zero assembly collisions');
+ if(joints&&wallTabs){fs.writeFileSync('qa/drawer.3mf',G.threeMF(ps,false,s));fs.writeFileSync('qa/drawer-assembled.3mf',G.threeMF(ps,true,s));fs.writeFileSync('qa/drawer.zip',G.zip([...ps.map(p=>[p.name+'.stl',G.stl(p)]),['project.json',JSON.stringify(s)]]));}
+}
+const old={x:10,y:20,w:100,d:80};
+assert.deepEqual(E.transform(old,'move',-12,-18,[],803,427,6).rect,{x:0,y:0,w:100,d:80});
+assert.equal(E.transform(old,'move',-30,0,[],803,427,0).rect.x,-20);
+assert.equal(E.transform(old,'move',88,0,[{x:200,y:0,w:100,d:100}],803,427,6).rect.x,100);
+for(const action of ['n','s','e','w','ne','nw','se','sw']){let r=E.transform(old,action,15,15,[],803,427,0).rect;assert(r.w>=20&&r.d>=20);assert.notDeepEqual(r,old);}
+assert(G.validate({...fixture,trays:[{...old,x:-1}]}).length);
+assert(G.validate({...fixture,height:81}).length);
+assert(G.validate({...fixture,jointWidth:NaN}).length);
+console.log('PASS all edge/corner resize, free movement, snap, Alt override, height validation');
