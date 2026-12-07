@@ -39,6 +39,24 @@ function expand(r,edge,others,W,D,gap=0){
  if(edge==='n'){limit=0;for(const q of others)if(intersects(r.x-gap,r.x+r.w+gap,q.x,q.x+q.w)&&q.y+q.d<=r.y+1e-6)limit=Math.max(limit,q.y+q.d+gap);if(limit<=r.y){a.d=r.y+r.d-limit;a.y=limit;}}
  for(const k of ['x','y','w','d'])a[k]=round(a[k]);return a;
 }
+// Resolve spacing by trimming the nearer edge, never moving a tray. If no
+// 20 mm minimum rectangle can be kept, leave the original layout untouched.
+function fitGap(trays,gap){
+ const out=trays.map(r=>({...r}));
+ for(let i=0;i<out.length;i++)for(let j=0;j<i;j++){
+  const a=out[j],b=out[i];if(!tooClose(a,b,gap))continue;
+  const choices=[];
+  for(const [pos,size] of [['x','w'],['y','d']]){
+   const [first,second]=a[pos]<=b[pos]?[a,b]:[b,a];
+   const next=Math.floor((second[pos]-first[pos]-gap+1e-8)*1000)/1000;
+   if(next>=20&&next<first[size])choices.push({first,size,next,loss:first[size]-next});
+  }
+  choices.sort((a,b)=>a.loss-b.loss);
+  if(!choices.length)return null;
+  const {first,size,next}=choices[0];first[size]=next;
+ }
+ return out;
+}
 function bounds(trays,W,D){const valid=trays.filter(r=>[r.x,r.y,r.w,r.d].every(Number.isFinite));const x=Math.min(0,...valid.map(r=>r.x))-40,y=Math.min(0,...valid.map(r=>r.y))-40;return [x,y,Math.max(W,...valid.map(r=>r.x+r.w))+40-x,Math.max(D,...valid.map(r=>r.y+r.d))+40-y];}
 function dividerTransform(old,action,dx,dy,W,D,wall){const r={...old},clamp=(v,a,b)=>Math.max(a,Math.min(b,v)),v=old.axis==='v',delta=v?dy:dx,start=v?old.y:old.x,max=v?D:W;
  if(action==='start'){const next=clamp(start+delta,wall,start+old.length-10);if(v)r.y=next;else r.x=next;r.length=start+old.length-next;}
@@ -46,5 +64,5 @@ function dividerTransform(old,action,dx,dy,W,D,wall){const r={...old},clamp=(v,a
  else{r.x=clamp(old.x+dx,v?wall+wall/2:wall,W-wall-(v?wall/2:r.length));r.y=clamp(old.y+dy,v?wall:wall+wall/2,D-wall-(v?r.length:wall/2));}
  for(const k of ['x','y','length'])r[k]=round(r[k]);return r;
 }
-const API={transform,expand,bounds,tooClose,dividerTransform};if(typeof module!=='undefined')module.exports=API;root.GridlessEditor=API;
+const API={transform,expand,fitGap,bounds,tooClose,dividerTransform};if(typeof module!=='undefined')module.exports=API;root.GridlessEditor=API;
 })(typeof window!=='undefined'?window:globalThis);

@@ -6,6 +6,7 @@ vm.createContext(context);vm.runInContext(fs.readFileSync('app.js','utf8'),conte
 function entries(blob){return blob.arrayBuffer().then(buf=>{const b=Buffer.from(buf),out={};let p=0;while(b.readUInt32LE(p)===0x04034b50){const n=b.readUInt16LE(p+26),extra=b.readUInt16LE(p+28),size=b.readUInt32LE(p+18),start=p+30+n+extra;out[b.subarray(p+30,p+30+n).toString()]=b.subarray(start,start+size);p=start+size;}return out})}
 (async()=>{
  assert.equal(element('trayCount').textContent,8);assert.equal(element('partCount').textContent,10);
+ assert.equal(element('trayGap').value,0.5);assert.equal(element('cornerRadius').value,5);assert.equal(element('rimRadius').value,0.8);
  assert.equal(element('drawerHeight').value,80);assert.equal(element('height').value,65);
  for(const action of ['n','s','w','e','nw','ne','sw','se'])assert(element('layout').innerHTML.includes('data-action="'+action+'"'));
  element('tx').value=-15;element('tx').onchange();assert.equal(element('export').disabled,true);assert(element('layout').innerHTML.includes('#ba2929'));
@@ -24,7 +25,20 @@ function entries(blob){return blob.arrayBuffer().then(buf=>{const b=Buffer.from(
  element('bento').onclick();element('applyGrid').onclick();element('dl').value=200;element('dl').onchange();element('dx').value=300;element('dx').onchange();await element('export').onclick();files=await entries(downloads.at(-1).blob);project=JSON.parse(files['Metadata/project.json']);assert.equal(project.dividers[0].length,200);assert.equal(project.dividers[0].x,300);restored=vm.runInContext('hydrate('+JSON.stringify(project)+')',context);assert.equal(restored.dividers[0].length,200);
  element('drawerHeight').value=30;element('drawerHeight').onchange();assert.equal(element('height').value,30);element('individual').onclick();assert.equal(element('th').value,30);
  element('example').onclick();element('trayGap').value=2;element('trayGap').onchange();assert.equal(element('export').disabled,true);
- element('example').onclick();element('tw').value=180;element('tw').onchange();const edgeEvent={pointerId:1,clientX:100,clientY:100,target:{closest:s=>s==='[data-action]'?{dataset:{action:'e'}}:s==='[data-tray]'?{dataset:{tray:'0'}}:null}};element('layout').onpointerdown(edgeEvent);element('layout').onpointerup();element('layout').onpointerdown(edgeEvent);element('layout').onpointerup();assert.equal(element('tw').value,221);
+ element('example').onclick();element('tw').value=180;element('tw').onchange();const edgeEvent={pointerId:1,clientX:100,clientY:100,target:{closest:s=>s==='[data-action]'?{dataset:{action:'e'}}:s==='[data-tray]'?{dataset:{tray:'0'}}:null}};element('layout').onpointerdown(edgeEvent);element('layout').onpointerup();element('layout').onpointerdown(edgeEvent);element('layout').onpointerup();assert.equal(element('tw').value,220.5);
+ element('example').onclick();element('bottomEnabled').checked=true;element('bottomEnabled').onchange();
+ element('trayRounding').checked=true;element('trayRounding').onchange();
+ element('tray-cornerRadius').value=7;element('tray-cornerRadius').onchange();
+ element('tray-bottomEnabled').checked=false;element('tray-bottomEnabled').onchange();
+ element('format').value='assembly';await element('export').onclick();files=await entries(downloads.at(-1).blob);
+ project=JSON.parse(files['Metadata/project.json']);assert.equal(project.bottomEnabled,true);assert.equal(project.trays[0].cornerRadius,7);assert.equal(project.trays[0].bottomEnabled,false);
+ restored=vm.runInContext('hydrate('+JSON.stringify(project)+')',context);assert.equal(restored.trays[0].bottomEnabled,false);assert.equal(restored.cornerRadius,5);
+ element('file').files=[{size:2000,text:async()=>JSON.stringify(require('./gridless-drawer-test.json'))}];await element('file').onchange();
+ assert.equal(element('trayGap').value,0);assert.equal(element('cornerRadius').value,0);assert.equal(element('rimRadius').value,0);
+ element('trayGap').value=.5;element('trayGap').onchange();assert.equal(element('export').disabled,true);
+ element('fitGap').onclick();assert.equal(element('export').disabled,false);
+ assert.equal(vm.runInContext('state.trays[2].w',context),159.5);
+ console.log('PASS legacy hydration, fit gap, rounding control overrides and project round trip.');
  console.log('PASS new app height limits, height/divider 3MF metadata and reopening, drawer reduction, gap validation and pointer double-click.');
  console.log('PASS app initialization, 8 resize handles, invalid state highlighting/export lock, edited layout in STL ZIP and 3MF, 10 mesh objects, XML indices, binary STL records, timestamped exports and example restore.');
 })().catch(e=>{console.error(e);process.exitCode=1});

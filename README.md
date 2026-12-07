@@ -1,12 +1,12 @@
 # Gridless — Drawer Planner by Kakareco Lab
 
-Browser-local drawer organizer designer. No account, external libraries or build step required.
+Browser-local drawer organizer designer. No account, package installation or build step required.
 Live site: https://edsondasilvajr.github.io/gridless/
 
 ## Layout editing
 
 - Individual trays: drag freely, resize any edge/corner, or enter exact positions/dimensions. Double-click an edge to expand to the nearest tray or drawer boundary.
-- Configurable tray gap (0–20 mm) is respected by snap, expansion and validation. Alt disables snap. Existing trays are not silently rearranged when the gap changes; conflicts are highlighted and export is blocked until resolved.
+- Configurable tray gap (0–20 mm), default 0.5 mm in new layouts, is respected by snap, expansion and validation. Alt disables snap. Existing trays are not silently rearranged: use **Fit tray gap** to trim conflicting widths or depths without moving trays. If that is not possible within the 20 mm minimum, adjust the layout manually.
 - Each tray can have its own height, limited by drawer height and printer Z. Trays without an explicit height inherit the default. Reducing drawer height clamps taller trays.
 - Off-drawer trays remain selectable: the view automatically fits all trays when a drag finishes. The view stays fixed during a drag. Numeric position fields and the tray list remain available.
 - Bento: use rows/columns as a starting layout; move horizontal/vertical dividers independently and resize their orange endpoints. Exact start X/Y and length controls, add/remove, and Apply rows / columns are available. Dividers attach to the base and may form T junctions or stop before another wall. Arbitrary angles and curves are not supported.
@@ -31,6 +31,10 @@ Run from this directory:
 ```
 node test.js
 node test-app.js
+node test-rounding.js
+unzip -t qa/round-drawer.zip
+unzip -t qa/round-drawer.3mf
+unzip -t qa/round-drawer-assembled.3mf
 unzip -t qa/drawer.3mf
 unzip -t qa/drawer.zip
 unzip -t qa/bento-custom.3mf
@@ -43,4 +47,4 @@ Browser QA covers the actual controls, movement, resizing, expansion, off-drawer
 
 ## GitHub Pages
 
-Publish `index.html`, `style.css`, `geometry.js`, `editor.js`, `app.js` and `.nojekyll` at the root of `main`. Pages deploys from this branch. Keep the test fixture and tests alongside the source.
+Publish `index.html`, `style.css`, `geometry.js`, `editor.js`, `app.js` and `.nojekyll` at the root of `main`, with the full `vendor/` directory alongside them. Pages deploys from this branch. Keep the test fixture and tests alongside the source.
