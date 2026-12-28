@@ -98,10 +98,11 @@ function validate(s){const errors=[];for(const k of ['width','depth','height','b
  if(!Number.isFinite(s.clearance)||s.clearance<0||s.clearance>10)errors.push('Drawer clearance must be 0–10 mm per side.');
  if(!Number.isFinite(s.tolerance)||s.tolerance<0.05||s.tolerance>0.6)errors.push('Joint clearance must be 0.05–0.6 mm.');
  if(!Number.isFinite(s.lip)||s.lip<0||s.lip>s.wall/2)errors.push('Chamfer must be between 0 and half the wall thickness.');
+ if(!Number.isFinite(s.bedMargin??1)||(s.bedMargin??1)<0||(s.bedMargin??1)>10)errors.push('Plate margin must be 0–10 mm per side.')
  if(s.bedX<50||s.bedY<50)errors.push('Print bed must be at least 50 × 50 mm.');
  if(s.drawerHeight!==undefined&&(!Number.isFinite(s.drawerHeight)||s.drawerHeight<5||s.drawerHeight>500||s.height>s.drawerHeight))errors.push('Organizer height must fit inside the drawer height.');
  if(s.jointWidth!==undefined&&(!Number.isFinite(s.jointWidth)||s.jointWidth<10||s.jointWidth>60))errors.push('Dovetail width must be 10–60 percent.');
- if(s.jointDepth!==undefined&&(!Number.isFinite(s.jointDepth)||s.jointDepth<2||s.jointDepth>15))errors.push('Dovetail depth must be 2–15 mm.');
+ if(s.jointDepth!==undefined&&(!Number.isFinite(s.jointDepth)||s.jointDepth<2||s.jointDepth>15))errors.push('Dovetail length must be 2–15 mm.');
  if(s.height>s.bedZ)errors.push('Organizer is taller than the printer Z limit. Reduce its height.');
  if(s.height<=s.base+2)errors.push('Height must exceed the base by more than 2 mm.');
  const W=s.width-2*s.clearance,D=s.depth-2*s.clearance;if(W<20||D<20)errors.push('Usable drawer dimensions must exceed 20 mm.');
@@ -109,10 +110,107 @@ function validate(s){const errors=[];for(const k of ['width','depth','height','b
  if(s.mode==='individual')s.trays.forEach((r,i)=>{if(!validateRounding(r))errors.push('Invalid rounding settings for tray '+(i+1)+'.');const h=trayHeight(s,r);if(!Number.isFinite(h)||h<=s.base+2||h>Math.min(s.drawerHeight??500,s.bedZ))errors.push('Tray '+(i+1)+' height must exceed the base by 2 mm and fit the drawer / printer.');if(![r.x,r.y,r.w,r.d].every(Number.isFinite)||r.w<20||r.d<20||r.x<0||r.y<0||r.x+r.w>W+EPS||r.y+r.d>D+EPS)errors.push('Tray '+(i+1)+' is outside the drawer or too small.');for(let j=0;j<i;j++){let q=s.trays[j];const gap=s.trayGap??0;if(r.x<q.x+q.w+gap-EPS&&r.x+r.w>q.x-gap+EPS&&r.y<q.y+q.d+gap-EPS&&r.y+r.d>q.y-gap+EPS)errors.push('Trays '+(j+1)+' and '+(i+1)+' overlap or are closer than the tray gap.');}});
  if(s.mode==='individual'&&!s.trays.length)errors.push('Add at least one tray.');
  if(s.mode==='bento'&&!Array.isArray(s.dividers)&&(!Number.isInteger(s.cols)||!Number.isInteger(s.rows)||s.cols<1||s.rows<1||s.cols>8||s.rows>8||W/s.cols<20||D/s.rows<20))errors.push('Use 1–8 rows/columns with cells at least 20 mm wide.');if(s.mode==='bento'){if(s.dividers!==undefined&&!Array.isArray(s.dividers))errors.push('Invalid dividers.');else{const ds=dividers(s);if(ds.length>40)errors.push('Maximum 40 dividers.');ds.forEach((r,i)=>{const v=r.axis==='v',hw=s.wall/2;if(!['v','h'].includes(r.axis)||![r.x,r.y,r.length].every(Number.isFinite)||r.length<10||(v?(r.x-hw<s.wall-EPS||r.x+hw>W-s.wall+EPS||r.y<s.wall-EPS||r.y+r.length>D-s.wall+EPS):(r.y-hw<s.wall-EPS||r.y+hw>D-s.wall+EPS||r.x<s.wall-EPS||r.x+r.length>W-s.wall+EPS)))errors.push('Divider '+(i+1)+' is outside the inner organizer or too short.');});}}
+ if(!errors.length)for(const r of layout(s))if(r.scoop&&!scoopSpec(s,r))errors.push('Tray '+(r.index+1)+' needs more room for finger access. Enlarge it or turn off the cut-out.')
+ if(!errors.length&&s.wallTabs&&s.snapLock){
+ for(const r of layout(s)){
+ if(r.nx===1&&r.ny===1)continue
+ const margin=Math.max(rounding(s,r).corner,s.wall)+7
+ if(!snapSpec(s,r).count)errors.push('Snap lock needs 5 mm of straight wall. Increase height, reduce bottom rounding or disable snap lock.')
+ if(s.wall<1.2)errors.push('Snap lock needs walls at least 1.2 mm thick.')
+ if((r.nx>1&&r.w/r.nx<margin)||(r.ny>1&&r.d/r.ny<margin))errors.push('Snap lock is too close to a corner. Reduce the corner radius or disable snap lock.')
+ if(s.mode==='bento'){
+ const hw=s.wall/2
+ for(const d of dividers(s)){
+ const v=d.axis==='v'
+ const x0=d.x-(v?hw:0),x1=d.x+(v?hw:d.length),y0=d.y-(v?0:hw),y1=d.y+(v?d.length:hw)
+ const near=(lo,hi,n,size)=>{for(let i=1;i<n;i++)if(lo<=i*size/n+6.5&&hi>=i*size/n-6.5)return true;return false}
+ if(((y0<s.wall+2.5||y1>r.d-s.wall-2.5)&&near(x0,x1,r.nx,r.w))||((x0<s.wall+2.5||x1>r.w-s.wall-2.5)&&near(y0,y1,r.ny,r.d))){
+ errors.push('Move the divider away from the snap lock or disable snap lock.');break
+ }
+ }
+ }
+ }
+ }
  return errors;
 }
+// A continuous tab with a single vertical ridge facing the mating wall.
+function snapSpec(s,r){
+ const h=trayHeight(s,r),o=rounding(s,r)
+ const start=Math.max(s.base,o.bottom)+.25,end=h-Math.max(o.rim,s.lip)-1
+ const run=Math.min(12,end-start-2)
+ return {start,end,run,count:run>=3?1:0}
+}
 function jointSettings(s){return {depth:s.jointDepth??10,ratio:(s.jointWidth??40)/100};}
-function layout(s){let W=s.width-2*s.clearance,D=s.depth-2*s.clearance;const objects=s.mode==='individual'?s.trays:[{x:0,y:0,w:W,d:D}];return objects.map((r,i)=>({...r,index:i,nx:Math.max(1,Math.ceil(r.w/(s.bedX-2-(s.joints?jointSettings(s).depth:0)-(s.wallTabs?6:0)))),ny:Math.max(1,Math.ceil(r.d/(s.bedY-2-(s.joints?jointSettings(s).depth:0)-(s.wallTabs?6:0))))}));}
+// Independent trays, with optional crosswise storage behind the handles.
+function cutleryPlan(s,n,length){
+ const W=s.width-2*s.clearance,D=s.depth-2*s.clearance,g=s.trayGap||0
+ if(!Number.isInteger(n)||n<2||n>8||!Number.isFinite(length)||length<120||length>600)throw Error('Choose 2–8 slots and a tray length of 120–600 mm.')
+ if(D<length||W<n*45+(n-1)*g)throw Error('Reduce the length or slot count to fit this drawer. Each slot needs 45 mm of width.')
+ const round=x=>Math.round(x*1000)/1000
+ const sides=W>=n*(72+g)+90?Math.max(1,Math.round((W-n*(72+g))/135)):0
+ const span=sides?n*(72+g)-g:W
+ const back=D-length-g>=50?D-length-g:0
+ const trays=[]
+ function row(x,y,width,d,count,scoop){
+  const pitch=(width+g)/count
+  for(let i=0;i<count;i++){
+   const left=round(x+i*pitch),right=round(x+(i+1)*pitch-g)
+   trays.push({x:left,y:round(y),w:round(right-left),d:round(d),scoop})
+  }
+ }
+ row(0,back?back+g:0,span,back?length:D,n,true)
+ if(back)row(0,0,span,back,Math.max(1,Math.round(span/205)),true)
+ if(sides)row(span+g,0,W-span-g,D,sides,false)
+ if(trays.length>50)throw Error('This layout exceeds 50 trays.')
+ return trays
+}
+// Keep the opening clear of tab joints and outside corner fillets.
+function scoopSpec(s,r){
+ const vertical=r.d>=r.w,L=vertical?r.d:r.w,N=vertical?r.ny:r.nx
+ const H=trayHeight(s,r),opt=rounding(s,r)
+ const lo=Math.max(opt.corner,s.wall)+2,hi=L-lo
+ const floor=Math.max(s.base+3,opt.bottom+2,H*.22)
+ let best=null
+ for(let i=0;i<N;i++){
+  const a=Math.max(lo,i*L/N+9),b=Math.min(hi,(i+1)*L/N-9)
+  const half=Math.min(59,L*.27,(b-a)/2)
+  if(half<14||H-floor<5)continue
+  const center=Math.min(b-half,Math.max(a+half,L*.6))
+  const score=half-Math.abs(center-L*.6)*.12
+  if(!best||score>best.score)best={vertical,center,half,floor,score}
+ }
+ return best
+}
+function scoopTool(s,r,H){
+ const {vertical,center,half,floor}=scoopSpec(s,r),points=[]
+ for(let i=0;i<=32;i++){
+  const angle=Math.PI*i/32
+  points.push([center-half*Math.cos(angle),H+1-(H+1-floor)*Math.sin(angle)])
+ }
+ return prism(points,-1,(vertical?r.w:r.d)+1).map(p=>polygon(p.v.map(([u,z,q])=>vertical?[q,u,z]:[u,r.d-q,z])))
+}
+function layout(s){
+ const W=s.width-2*s.clearance,D=s.depth-2*s.clearance
+ const objects=s.mode==='individual'?s.trays:[{x:0,y:0,w:W,d:D}]
+ const margin=s.bedMargin??1,x=s.bedX-2*margin,y=s.bedY-2*margin
+ const allowance=Math.max(s.joints?jointSettings(s).depth:0,s.wallTabs?6:0)
+ const count=(size,limit)=>size<=limit?1:Math.ceil(size/Math.max(1,limit-allowance))
+ return objects.map((r,index)=>{
+  const a=count(r.w,x)*count(r.d,y),b=count(r.w,y)*count(r.d,x)
+  const turn=b<a||(a===b&&(r.w-r.d)*(x-y)<0)
+  return {...r,index,turn,nx:count(r.w,turn?y:x),ny:count(r.d,turn?x:y)}
+ })
+}
+// Keep physical bed orientation separate from the assembled drawer coordinates.
+function printPart(p){
+ if(!p.turn)return p
+ const [w,d,h]=p.size
+ const polygons=p.polygons.map(f=>{
+  const v=f.v.map(([x,y,z])=>[d-y,x,z]),n=[-f.n[1],f.n[0],f.n[2]]
+  return {...f,v,n,w:dot(n,v[0])}
+ })
+ return {...p,polygons,size:[d,w,h],turn:false}
+}
 // Retain the lightweight legacy BSP for square projects. Run rounded solids
 // through Manifold so the many curved faces do not fragment in a BSP tree.
 let roundedEngine;
@@ -150,6 +248,10 @@ function generate(s,wasm){const errors=validate(s);if(errors.length)throw Error(
  const join=ops?.union??union,cut=ops?.difference??difference,meet=ops?.intersection??intersection,block=ops?.cube??box;
  const profile=roundedBlank(r.w,r.d,H,s.wall,s.base,s.lip,opt);
  let solid=ops?ops.mesh(profile):profile;
+ if(r.scoop){
+  const tool=scoopTool(s,r,H)
+  solid=cut(solid,ops?ops.mesh(tool):tool)
+ }
  const envelope=ops&&(s.mode==='bento'||s.wallTabs&&(r.nx>1||r.ny>1))?ops.mesh(roundedBlank(r.w,r.d,H,s.wall,s.base,s.lip,opt,true)):null;
  if(s.mode==='bento')for(const d of dividers(s)){
   const v=d.axis==='v',inset=rounded?Math.min(s.wall/4,.25):0;
@@ -170,19 +272,43 @@ function generate(s,wasm){const errors=validate(s);if(errors.length)throw Error(
  // Optional 1 mm internal wall laps, 6 mm overlap and 0.5 mm corner chamfers.
  // The mating wall has a clearance recess; tabs stop above the base and below the rim.
  if(s.wallTabs){
+ // Local coordinates: u across seam, v towards cavity, z up.
+ // u follows the joint, positive v points into the tray, z is vertical.
+ const latch=(axis,edge,face,sign,male)=>{
+ const {start,end,run}=snapSpec(s,r),mid=(start+end)/2,tg=Math.max(.1,s.tolerance)
+ const xyz=([u,v,z])=>axis==='x'?[edge+u,face+sign*v,z]:[face+sign*v,edge+u,z]
+ const extrude=(points,delta)=>{
+ const a=points.map(xyz),b=points.map(t=>xyz(add(t,delta)))
+ if(dot(cross(sub(a[1],a[0]),sub(a[2],a[0])),sub(b[0],a[0]))<0){a.reverse();b.reverse()}
+ const faces=[polygon([...a].reverse()),polygon(b)]
+ a.forEach((v,i)=>{const j=(i+1)%a.length;faces.push(polygon([v,a[j],b[j],b[i]]))})
+ const shape=ops?ops.mesh(faces):faces
+ p=male?join(p,shape):cut(p,shape)
+ }
+ if(male){
+ // Full-height root and continuous 1 mm tab. The tip has a 1 mm lead-in.
+ extrude([[-1,-.25,0],[-1,tg+1,0],[-1,tg+1,end],[-1,-.25,end]],[1-s.tolerance/2,0,0])
+ extrude([[-.8,tg,0],[5,tg,0],[6,tg,1],[6,tg,end-1],[5,tg,end],[-.8,tg,end]],[0,1,0])
+ extrude([[2.52,tg+.1,mid-run/2],[2.52,-.15,mid-run/2+.95],[2.52,-.15,mid+run/2-.95],[2.52,tg+.1,mid+run/2]],[.96,0,0])
+ }else{
+ const c=s.tolerance
+ extrude([[-.01,tg-c,-.1],[6+c,tg-c,-.1],[6+c,tg+1+c,-.1],[-.01,tg+1+c,-.1]],[0,0,Math.max(s.base,opt.bottom)+.2])
+ extrude([[2.32,.15,mid-run/2-.3],[2.32,-.32,mid-run/2+.2],[2.32,-.32,mid+run/2-.2],[2.32,.15,mid+run/2+.3]],[1.36,0,0])
+ }
+ }
  const lap=(axis,edge,face,inward,extra=0)=>{let points=[[-6-extra,-.5-extra],[6+extra,-.5-extra],[6+extra,.5+extra],[5.5+extra,1+extra],[-5.5-extra,1+extra],[-6-extra,.5+extra]];
  let xy=points.map(([u,v])=>axis==='x'?[edge+u,face+inward*v]:[face+inward*v,edge+u]);
  let area=xy.reduce((a,p,i)=>a+p[0]*xy[(i+1)%xy.length][1]-xy[(i+1)%xy.length][0]*p[1],0);if(area<0)xy.reverse();
  const z0=Math.max(s.base,opt.bottom)+s.tolerance-extra,z1=H-Math.max(s.lip,opt.rim)-1+extra;
  if(z1<=z0)return null;const shape=prism(xy,z0,z1);return ops?ops.mesh(shape):shape;};
- for(const [axis,lo,hi,idx,count,faces] of [['x',x0,x1,ix,r.nx,[[s.wall,1,iy===0],[r.d-s.wall,-1,iy===r.ny-1]]],['y',y0,y1,iy,r.ny,[[s.wall,1,ix===0],[r.w-s.wall,-1,ix===r.nx-1]]]])for(const [face,sign,active] of faces)if(active){if(idx<count-1){const positive=lap(axis,hi,face,sign);if(positive)p=join(p,envelope?meet(positive,envelope):positive);}if(idx){const socket=lap(axis,lo,face,sign,s.tolerance);if(socket)p=cut(p,socket);}}
+ for(const [axis,lo,hi,idx,count,faces] of [['x',x0,x1,ix,r.nx,[[s.wall,1,iy===0],[r.d-s.wall,-1,iy===r.ny-1]]],['y',y0,y1,iy,r.ny,[[s.wall,1,ix===0],[r.w-s.wall,-1,ix===r.nx-1]]]])for(const [face,sign,active] of faces)if(active){if(s.snapLock){if(idx<count-1)latch(axis,hi,face,sign,true);if(idx)latch(axis,lo,face,sign,false);continue}if(idx<count-1){const positive=lap(axis,hi,face,sign);if(positive)p=join(p,envelope?meet(positive,envelope):positive);}if(idx){const socket=lap(axis,lo,face,sign,s.tolerance);if(socket)p=cut(p,socket);}}
  }
  // Return each piece in its own printable coordinate frame, plus assembly offset.
  if(ops)p=ops.toPolygons(p);
  if(!p.length)throw Error("A print piece is empty. Check the cut and rounding sizes.");
  const min=[Infinity,Infinity,Infinity],max=[-Infinity,-Infinity,-Infinity];
  for(const f of p)for(const v of f.v)for(let k=0;k<3;k++){min[k]=Math.min(min[k],v[k]);max[k]=Math.max(max[k],v[k]);}
- parts.push({name:`${s.mode==='bento'?'bento':'tray-'+(r.index+1)}_${ix+1}-${iy+1}`,polygons:p.map(f=>{const v=f.v.map(v=>sub(v,min));return ops?{...f,v,w:dot(f.n,v[0]),indexedTriangle:true}:polygon(v);}),offset:[r.x+min[0],r.y+min[1],min[2]],size:sub(max,min),tray:r.index,ix,iy});
+ parts.push({name:`${s.mode==='bento'?'bento':'tray-'+(r.index+1)}_${ix+1}-${iy+1}`,polygons:p.map(f=>{const v=f.v.map(v=>sub(v,min));return ops?{...f,v,w:dot(f.n,v[0]),indexedTriangle:true}:polygon(v);}),offset:[r.x+min[0],r.y+min[1],min[2]],size:sub(max,min),tray:r.index,ix,iy,turn:r.turn,number:parts.length+1});
  }
  }finally{ops?.release();}
  }return parts;
@@ -194,13 +320,14 @@ for(const p of ps){let ring=[];for(let i=0;i<p.v.length;i++){let a=p.v[i],b=p.v[
 const c=mul(ring.reduce((s,v)=>add(s,v),[0,0,0]),1/ring.length).map(n=>Math.round(n*1e6)/1e6);for(let i=0;i<ring.length;i++){let a=ring[i],b=ring[(i+1)%ring.length];if(Math.hypot(...cross(sub(a,c),sub(b,c)))>1e-9)out.push([c,a,b]);}}
 return out;
 }
-function stl(part){let ts=triangles(part.polygons),buf=new ArrayBuffer(84+ts.length*50),v=new DataView(buf);new Uint8Array(buf).set(new TextEncoder().encode('Gridless | Kakareco Lab | mm'));v.setUint32(80,ts.length,true);let pos=84;for(let t of ts){let n=cross(sub(t[1],t[0]),sub(t[2],t[0])),l=Math.hypot(...n);n=mul(n,1/l);for(let x of [...n,...t.flat()]){v.setFloat32(pos,x,true);pos+=4;}v.setUint16(pos,0,true);pos+=2;}return new Uint8Array(buf);}
+function stl(part){part=printPart(part);let ts=triangles(part.polygons),buf=new ArrayBuffer(84+ts.length*50),v=new DataView(buf);new Uint8Array(buf).set(new TextEncoder().encode('Gridless | Kakareco Lab | mm'));v.setUint32(80,ts.length,true);let pos=84;for(let t of ts){let n=cross(sub(t[1],t[0]),sub(t[2],t[0])),l=Math.hypot(...n);n=mul(n,1/l);for(let x of [...n,...t.flat()]){v.setFloat32(pos,x,true);pos+=4;}v.setUint16(pos,0,true);pos+=2;}return new Uint8Array(buf);}
 const crcTable=Array.from({length:256},(_,i)=>{for(let j=0;j<8;j++)i=(i&1)?0xedb88320^(i>>>1):i>>>1;return i>>>0;});
 function crc(a){let c=0xffffffff;for(let b of a)c=crcTable[(c^b)&255]^(c>>>8);return (c^0xffffffff)>>>0;}
 function zip(files){let chunks=[],central=[],offset=0;const enc=new TextEncoder();for(let [name,data] of files){let n=enc.encode(name),a=typeof data==='string'?enc.encode(data):data,c=crc(a),h=new Uint8Array(30+n.length),v=new DataView(h.buffer);v.setUint32(0,0x04034b50,true);v.setUint16(4,20,true);v.setUint32(14,c,true);v.setUint32(18,a.length,true);v.setUint32(22,a.length,true);v.setUint16(26,n.length,true);h.set(n,30);chunks.push(h,a);let q=new Uint8Array(46+n.length),w=new DataView(q.buffer);w.setUint32(0,0x02014b50,true);w.setUint16(4,20,true);w.setUint16(6,20,true);w.setUint32(16,c,true);w.setUint32(20,a.length,true);w.setUint32(24,a.length,true);w.setUint16(28,n.length,true);w.setUint32(42,offset,true);q.set(n,46);central.push(q);offset+=h.length+a.length;}
  let size=central.reduce((s,a)=>s+a.length,0),end=new Uint8Array(22),e=new DataView(end.buffer);e.setUint32(0,0x06054b50,true);e.setUint16(8,files.length,true);e.setUint16(10,files.length,true);e.setUint32(12,size,true);e.setUint32(16,offset,true);let out=new Uint8Array(offset+size+22),o=0;for(let a of [...chunks,...central,end]){out.set(a,o);o+=a.length;}return out;
 }
-function threeMF(parts,assembled=false,project=null){let resources='',items='',x=0;parts.forEach((p,i)=>{let ts=triangles(p.polygons),vs=[],faces=[],map=new Map();for(let t of ts){let ids=t.map(v=>{let key=v.join(',');if(!map.has(key)){map.set(key,vs.length);vs.push(v);}return map.get(key);});faces.push(`<triangle v1="${ids[0]}" v2="${ids[1]}" v3="${ids[2]}"/>`);}resources+=`<object id="${i+1}" type="model" name="${p.name}"><mesh><vertices>${vs.map(v=>`<vertex x="${v[0]}" y="${v[1]}" z="${v[2]}"/>`).join('')}</vertices><triangles>${faces.join('')}</triangles></mesh></object>`;let pos=assembled?p.offset:[x,0,0];items+=`<item objectid="${i+1}" transform="1 0 0 0 1 0 0 0 1 ${pos.join(' ')}"/>`;x+=p.size[0]+10;});return zip([...(project?[['Metadata/project.json',JSON.stringify(project,null,2)]]:[]),['[Content_Types].xml','<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="json" ContentType="application/json"/><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/></Types>'],['_rels/.rels','<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>'],['3D/3dmodel.model',`<?xml version="1.0" encoding="UTF-8"?><model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"><metadata name="Application">Gridless by Kakareco Lab</metadata><resources>${resources}</resources><build>${items}</build></model>`]]);}
-const API={generateAsync,rounding,roundedBlank,dividers,trayHeight,validate,layout,generate,triangles,stl,zip,threeMF,box,prism,union,difference,intersection,blank};if(typeof module!=='undefined')module.exports=API;root.GridlessGeometry=API;
+function threeMF(parts,assembled=false,project=null){let resources='',items='',x=0;parts.forEach((p,i)=>{if(!assembled)p=printPart(p);let ts=triangles(p.polygons),vs=[],faces=[],map=new Map();for(let t of ts){let ids=t.map(v=>{let key=v.join(',');if(!map.has(key)){map.set(key,vs.length);vs.push(v);}return map.get(key);});faces.push(`<triangle v1="${ids[0]}" v2="${ids[1]}" v3="${ids[2]}"/>`);}resources+=`<object id="${i+1}" type="model" name="${p.name}"><mesh><vertices>${vs.map(v=>`<vertex x="${v[0]}" y="${v[1]}" z="${v[2]}"/>`).join('')}</vertices><triangles>${faces.join('')}</triangles></mesh></object>`;let pos=assembled?p.offset:[x,0,0];items+=`<item objectid="${i+1}" transform="1 0 0 0 1 0 0 0 1 ${pos.join(' ')}"/>`;x+=p.size[0]+10;});return zip([...(project?[['Metadata/project.json',JSON.stringify(project,null,2)]]:[]),['[Content_Types].xml','<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="json" ContentType="application/json"/><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/></Types>'],['_rels/.rels','<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>'],['3D/3dmodel.model',`<?xml version="1.0" encoding="UTF-8"?><model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"><metadata name="Application">Gridless by Kakareco Lab</metadata><resources>${resources}</resources><build>${items}</build></model>`]]);}
+const API={printPart,cutleryPlan,scoopSpec,snapSpec,generateAsync,rounding,roundedBlank,dividers,trayHeight,validate,layout,generate,triangles,stl,zip,threeMF,box,prism,union,difference,intersection,blank};if(typeof module!=='undefined')module.exports=API;root.GridlessGeometry=API;
 })(typeof window!=='undefined'?window:globalThis);
+
 
