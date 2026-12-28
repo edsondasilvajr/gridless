@@ -5,7 +5,7 @@ const defaults={"bedMargin":2,"trayGap":0.5,"cornerRadius":5,"rimRadius":0.8,"bo
 let state=structuredClone(defaults),selected=0,selectedDivider=0,view='2d',parts=null,drag=null,orbit=camera(),timer,buildSerial=0;
 const radiusKeys=['cornerRadius','rimRadius','bottomRadius'];
 const keys=['bedMargin','width','depth','height','clearance','bedX','bedY','bedZ','wall','base','lip','tolerance','cols','rows','drawerHeight','jointWidth','jointDepth','trayGap',...radiusKeys];
-function hydrate(raw){if(!raw||raw.version!==1||!['individual','bento'].includes(raw.mode)||!Array.isArray(raw.trays)||raw.trays.length>50)throw Error('This is not a supported Gridless project.');let s={...defaults};for(let k of keys){if(raw[k]===undefined){if(k==='bedMargin'){s[k]=1;continue;}if(k==='drawerHeight'){s[k]=raw.height;continue;}if(k==='trayGap'||k==='cornerRadius'||k==='rimRadius'){s[k]=0;continue;}if(['jointWidth','jointDepth','bottomRadius'].includes(k))continue;}if(typeof raw[k]!=='number'||!Number.isFinite(raw[k]))throw Error('Invalid project value: '+k);s[k]=raw[k];}if(raw.bottomEnabled!==undefined&&typeof raw.bottomEnabled!=='boolean')throw Error('Invalid bottom rounding setting.');s.bottomEnabled=raw.bottomEnabled??false;s.mode=raw.mode;s.printer=typeof raw.printer==='string'?raw.printer:'custom';s.joints=!!raw.joints;s.wallTabs=!!raw.wallTabs;s.snapLock=s.wallTabs&&raw.snapLock===true;s.trays=raw.trays.map(t=>({x:t.x,y:t.y,w:t.w,d:t.d,...Object.fromEntries(['height',...radiusKeys,'bottomEnabled'].filter(k=>t[k]!==undefined).map(k=>[k,t[k]]))}));if(raw.dividers!==undefined){if(!Array.isArray(raw.dividers)||raw.dividers.length>40||!raw.dividers.every(d=>['h','v'].includes(d.axis)&&[d.x,d.y,d.length].every(Number.isFinite)))throw Error('Invalid dividers.');s.dividers=raw.dividers.map(d=>({axis:d.axis,x:d.x,y:d.y,length:d.length}));}if(!s.trays.every(t=>Object.entries(t).every(([k,v])=>k==='bottomEnabled'?typeof v==='boolean':Number.isFinite(v))))throw Error('Invalid tray dimensions.');return s;}
+function hydrate(raw){if(!raw||raw.version!==1||!['individual','bento'].includes(raw.mode)||!Array.isArray(raw.trays)||raw.trays.length>50)throw Error('This is not a supported Gridless project.');let s={...defaults};for(let k of keys){if(raw[k]===undefined){if(k==='bedMargin'){s[k]=1;continue;}if(k==='drawerHeight'){s[k]=raw.height;continue;}if(k==='trayGap'||k==='cornerRadius'||k==='rimRadius'){s[k]=0;continue;}if(['jointWidth','jointDepth','bottomRadius'].includes(k))continue;}if(typeof raw[k]!=='number'||!Number.isFinite(raw[k]))throw Error('Invalid project value: '+k);s[k]=raw[k];}if(raw.bottomEnabled!==undefined&&typeof raw.bottomEnabled!=='boolean')throw Error('Invalid bottom rounding setting.');s.bottomEnabled=raw.bottomEnabled??false;s.mode=raw.mode;s.printer=typeof raw.printer==='string'?raw.printer:'custom';s.joints=!!raw.joints;s.wallTabs=!!raw.wallTabs;s.snapLock=s.wallTabs&&raw.snapLock===true;s.trays=raw.trays.map(t=>({x:t.x,y:t.y,w:t.w,d:t.d,scoop:t.scoop===true,...Object.fromEntries(['height',...radiusKeys,'bottomEnabled','cutWidth','cutDepth','cutRadius'].filter(k=>t[k]!==undefined).map(k=>[k,t[k]]))}));if(raw.dividers!==undefined){if(!Array.isArray(raw.dividers)||raw.dividers.length>40||!raw.dividers.every(d=>['h','v'].includes(d.axis)&&[d.x,d.y,d.length].every(Number.isFinite)))throw Error('Invalid dividers.');s.dividers=raw.dividers.map(d=>({axis:d.axis,x:d.x,y:d.y,length:d.length}));}if(!s.trays.every(t=>Object.entries(t).every(([k,v])=>(k==='bottomEnabled'||k==='scoop')?typeof v==='boolean':Number.isFinite(v))))throw Error('Invalid tray dimensions.');return s;}
 try{let saved=localStorage.getItem('gridless-project');if(saved)state=hydrate(JSON.parse(saved));}catch(e){}
 function persist(){try{localStorage.setItem('gridless-project',JSON.stringify(state));}catch(e){}}
 function sync(){state.printer=Object.hasOwn(presets,state.printer)&&presets[state.printer].join()===[state.bedX,state.bedY,state.bedZ].join()?state.printer:"custom";for(let k of keys)$(k).value=state[k];$('joints').checked=state.joints;$('wallTabs').checked=state.wallTabs;$('bottomEnabled').checked=state.bottomEnabled;$('bottomRadius').disabled=!state.bottomEnabled;}
@@ -14,7 +14,7 @@ function update(invalidate=true){printerUI();if(invalidate){parts=null;buildSeri
  for(let m of ['individual','bento'])$(m).classList.toggle('active',state.mode===m);$('bentoControls').hidden=state.mode!=='bento';$('trayEditor').hidden=state.mode!=='individual';$('dividerEditor').hidden=state.mode!=='bento';$('modeHelp').textContent=state.mode==='bento'?'Drag a divider to move it or either end to resize it.':'Move and resize separate trays inside your drawer.';
  $('dimensions').textContent=`${state.width} × ${state.depth} × ${state.drawerHeight} mm`;$('usable').textContent=`${W} × ${D}`;$('fitGap').disabled=state.mode!=='individual'||!(state.trayGap>0)||!errors.some(e=>e.includes('closer than the tray gap'));
  $('trayCount').textContent=state.mode==='bento'?G.dividers(state).length:state.trays.length;$('countLabel').textContent=state.mode==='bento'?'dividers':'individual trays';$('partCount').textContent=errors.length?'—':G.layout(state).reduce((n,r)=>n+r.nx*r.ny,0);
- updatePieces(errors,invalidate);drawLayout();drawTrayEditor();drawDividerEditor();if(view==='3d'&&!errors.length)buildPreview();}
+ syncJoint();if($("corner").getContext&&!errors.length)renderCorner();updatePieces(errors,invalidate);drawLayout();drawTrayEditor();drawDividerEditor();if(view==='3d'&&!errors.length)buildPreview();}
 function drawLayout(){let W=state.width-2*state.clearance,D=state.depth-2*state.clearance;if(!Number.isFinite(W)||!Number.isFinite(D)||W<=0||D<=0)return;if(!drag)$('layout').setAttribute('viewBox',GridlessEditor.bounds(state.mode==='individual'?state.trays:[],W,D).join(' '));let html=`<rect x="-6" y="-6" width="${W+12}" height="${D+12}" rx="5" fill="#b5b9bb" stroke="#41464c" stroke-width="2"/><rect width="${W}" height="${D}" rx="2" fill="#fcfcf9"/>`;let rs=state.mode==='bento'?[{x:0,y:0,w:W,d:D}]:state.trays;let labelSize=Math.max(10,Math.min(W,D)/21);
  rs.forEach((r,i)=>{let font=Math.min(labelSize,r.w/6.6,r.d/3),invalid=state.mode==='individual'&&!validTray(r,i),c=invalid?'#ec8e83':state.mode==='bento'?'#f8f5ef':colors[i%colors.length],sel=state.mode==='individual'&&selected===i,{corner}=G.rounding(state,r);html+=`<g data-tray="${i}"><rect class="tray-shape" data-action="move" x="${r.x}" y="${r.y}" width="${r.w}" height="${r.d}" rx="${corner}" fill="${c}" stroke="${invalid?'#ba2929':sel?'#141619':'#41464c'}" stroke-width="${sel?2:1}"/><rect x="${r.x+state.wall}" y="${r.y+state.wall}" width="${Math.max(0,r.w-state.wall*2)}" height="${Math.max(0,r.d-state.wall*2)}" rx="${Math.max(0,corner-state.wall)}" fill="#ffffff0a" pointer-events="none"/>`;
  if(state.mode==='individual'){html+=`<text x="${r.x+r.w/2}" y="${r.y+r.d/2-font*.28}" text-anchor="middle" font-size="${font}" fill="#17181c" font-weight="600">Tray ${i+1}</text><text x="${r.x+r.w/2}" y="${r.y+r.d/2+font*.98}" text-anchor="middle" font-size="${Math.min(font*.82,r.w/((String(r.w).length+String(r.d).length+String(G.trayHeight(state,r)).length+6)*.67))}" fill="#303339">${r.w} × ${r.d} × ${G.trayHeight(state,r)}</text>`;
@@ -25,9 +25,9 @@ function drawLayout(){let W=state.width-2*state.clearance,D=state.depth-2*state.
  if($('showCuts').checked&&!G.validate(state).length)for(let r of G.layout(state)){for(let i=1;i<r.nx;i++){let x=r.x+r.w*i/r.nx;html+=`<path d="M ${x} ${r.y} V ${r.y+r.d}" stroke="#854321" stroke-width="1.4" stroke-dasharray="5 4" pointer-events="none"/>`;}for(let i=1;i<r.ny;i++){let y=r.y+r.d*i/r.ny;html+=`<path d="M ${r.x} ${y} H ${r.x+r.w}" stroke="#854321" stroke-width="1.4" stroke-dasharray="5 4" pointer-events="none"/>`;}}
  for(const guide of guides)html+=guide.axis==='x'?`<path d="M ${guide.value} -20 V ${D+20}" stroke="#b04bcb" stroke-dasharray="4 3" pointer-events="none"/>`:`<path d="M -20 ${guide.value} H ${W+20}" stroke="#b04bcb" stroke-dasharray="4 3" pointer-events="none"/>`;
  $('layout').innerHTML=html;}
-function drawTrayEditor(){$('trayList').innerHTML=state.trays.map((t,i)=>`<button class="tray-card ${selected===i?'active':''}" data-select="${i}" style="--tray:${colors[i%colors.length]}">Tray ${i+1} · ${t.w} × ${t.d} × ${G.trayHeight(state,t)}</button>`).join('');let r=state.trays[selected];for(let [id,k] of [['tx','x'],['ty','y'],['tw','w'],['td','d']]){$(id).disabled=!r;$(id).value=r?r[k]:'';}$('th').disabled=!r;$('th').value=r?G.trayHeight(state,r):'';$('th').max=Math.min(state.drawerHeight,state.bedZ);$('remove').disabled=!r;
+function drawTrayEditor(){$('trayList').innerHTML=state.trays.map((t,i)=>`<button class="tray-card ${selected===i?'active':''}" data-select="${i}" style="--tray:${colors[i%colors.length]}">Tray ${i+1}${t.scoop?' · Cutlery':''} · ${t.w} × ${t.d} × ${G.trayHeight(state,t)}</button>`).join('');let r=state.trays[selected];for(let [id,k] of [['tx','x'],['ty','y'],['tw','w'],['td','d']]){$(id).disabled=!r;$(id).value=r?r[k]:'';}$('th').disabled=!r;$('th').value=r?G.trayHeight(state,r):'';$('th').max=Math.min(state.drawerHeight,state.bedZ);$('remove').disabled=!r;
  const own=!!r&&[...radiusKeys,'bottomEnabled'].some(k=>r[k]!==undefined);
- $('trayRounding').disabled=!r;$('trayRounding').checked=own;$('trayRoundingFields').hidden=!own;
+ showCut(r);$('scoop').disabled=!r;$('scoop').checked=!!r?.scoop;$('trayRounding').disabled=!r;$('trayRounding').checked=own;$('trayRoundingFields').hidden=!own;
  for(const k of radiusKeys)$('tray-'+k).value=r?.[k]??state[k];
  const bottom=r?.bottomEnabled??state.bottomEnabled;
  $('tray-bottomEnabled').checked=bottom;$('tray-bottomRadius').disabled=!bottom;
@@ -39,6 +39,47 @@ function overlapsNotice(){toast('Keep trays inside the drawer without overlappin
 for(let k of keys)$(k).addEventListener('change',()=>{state[k]=Number($(k).value);if(['drawerHeight','bedZ'].includes(k)){state.height=Math.min(state.height,state.drawerHeight,state.bedZ);for(const t of state.trays)if(t.height!==undefined)t.height=Math.min(t.height,state.drawerHeight,state.bedZ);sync();}if(k==='height'){state.height=Math.min(state.height,state.drawerHeight,state.bedZ);sync();}update();});$('wallTabs').onchange=()=>{state.wallTabs=$('wallTabs').checked;update();};$('joints').onchange=()=>{state.joints=$('joints').checked;update();};for(let m of ['individual','bento'])$(m).onclick=()=>{state.mode=m;update();};
 for(let [id,k] of [['tx','x'],['ty','y'],['tw','w'],['td','d']])$(id).onchange=()=>{let r={...state.trays[selected],[k]:Number($(id).value)};if(![r.x,r.y,r.w,r.d].every(Number.isFinite)||r.w<20||r.d<20){toast('Minimum tray size is 20 mm.');drawTrayEditor();return;}state.trays[selected]=r;update();};
 $('bottomEnabled').onchange=()=>{state.bottomEnabled=$('bottomEnabled').checked;sync();update();};
+$('scoop').onchange=()=>{
+ const r=state.trays[selected];if(!r)return
+ r.scoop=$('scoop').checked;update()
+}
+
+for(const key of ['cutWidth','cutDepth','cutRadius']){
+ const change=el=>{
+  const tray=state.trays[selected]
+  if(!tray?.scoop||state.mode!=='individual')return
+  const val=Number(el.value)
+  if(el.value===''||!Number.isFinite(val)){drawTrayEditor();return}
+  tray[key]=Math.max(Number(el.min),Math.min(Number(el.max),key==="cutRadius"?Math.round(val*2)/2:Math.round(val)))
+  update()
+ }
+ $(key).onchange=()=>change($(key))
+ $(key+'Bar').oninput=()=>change($(key+'Bar'))
+}
+$('cutAuto').onclick=()=>{
+ const tray=state.trays[selected]
+ if(!tray)return
+ delete tray.cutWidth;delete tray.cutDepth;delete tray.cutRadius;update()
+}
+function showCut(tray){
+ const active=!!tray?.scoop&&state.mode==='individual'
+ $('cutOptions').hidden=!active
+ if(!active)return
+ const spec=G.scoopSpec(state,G.layout(state)[selected])
+ $('cutProfile').hidden=$('cutTuning').hidden=!spec
+ $('cutWarning').hidden=!!spec
+ if(!spec){$('cutWarning').textContent='Increase the tray size or reduce rounding to fit the cut-out.';return}
+ const {width,depth,maxWidth,maxDepth,center,half,vertical,radius,maxRadius}=spec
+ for(const [key,size,max] of [['cutWidth',width,maxWidth],['cutDepth',depth,maxDepth],['cutRadius',radius,maxRadius]]){
+  for(const id of [key,key+'Bar']){$(id).max=max;$(id).value=size}
+ }
+ const L=vertical?tray.d:tray.w,H=G.trayHeight(state,tray)
+ $('cutDiagram').setAttribute('viewBox',[-3,-3,L+6,H+6].join(' '))
+ const pts=G.cutProfile(spec)
+ const outline=[...pts.map(([x,y])=>[center-x,y]),...pts.reverse().map(([x,y])=>[center+x,y])]
+ $('cutDiagram').innerHTML='<path fill="#ff955e" stroke="#863910" stroke-width="1.3" vector-effect="non-scaling-stroke" d="M0 0 L'+outline.map(p=>p.join(' ')).join(' L')+' H'+L+' V'+H+' H0 Z"/>'
+ $('cutCaption').textContent='Tray '+(selected+1)+' · Side view · '+width+' × '+depth+' mm · R'+radius
+}
 $('trayRounding').onchange=()=>{const r=state.trays[selected];if(!r)return;
  for(const k of [...radiusKeys,'bottomEnabled']){if($('trayRounding').checked)r[k]=state[k];else delete r[k];}update();};
 for(const k of radiusKeys)$('tray-'+k).onchange=()=>{const r=state.trays[selected];if(!r)return;r[k]=Number($('tray-'+k).value);update();};
@@ -94,19 +135,25 @@ function paint(canvas,meshes,s,cam,detail,focus,showCuts,fast=false){
  const [nx,ny,nz]=project(f.n)
  const light=Math.max(0,-.42*nx-.74*ny+.48*nz)
  const intensity=.57+.16*f.n[2]+.31*light+.08*Math.max(0,nz)+.10*nx
- for(let k=1;k<pp.length-1;k++)faces.push([pp[0],pp[k],pp[k+1],intensity,tray])
+ let shadeColor=part.shade
+ if(cam.joint&&s.snapLock&&f.v.every(([x,y,z])=>{
+  const u=x+part.offset[0]-(part.shade==='#ff8039'?-1:1)*(cam.gap/2)-34
+  const v=Math.min(y+oy-13,55-y-oy)-s.wall
+  return u>=2.30&&u<=3.70&&v>=-.33&&v<=s.tolerance+.11&&z>0&&z<22
+ }))shadeColor=part.shade==='#ff8039'?'#ffdf67':'#9b6040'
+ for(let k=1;k<pp.length-1;k++)faces.push([pp[0],pp[k],pp[k+1],intensity,tray,shadeColor])
  }
  }
- const center=detail?project([r.x+cam.side/2,r.y+cam.side/2,cam.mid]):project([(x0+x1)/2,(y0+y1)/2,heightMax/2])
+ const center=cam.pivot?project(cam.pivot):detail?project([r.x+cam.side/2,r.y+cam.side/2,cam.mid]):project([(x0+x1)/2,(y0+y1)/2,heightMax/2])
  // Fit the initial view once. Only explicit preset and fit actions reframe it.
  const fullW=x1-x0,fullD=y1-y0
  const baseAngle=cam.fitYaw??.35,basePitch=cam.fitPitch??.93
  const widthAtFit=fullW*Math.abs(Math.cos(baseAngle))+fullD*Math.abs(Math.sin(baseAngle))
  const heightAtFit=(fullD*Math.abs(Math.cos(baseAngle))+fullW*Math.abs(Math.sin(baseAngle)))*Math.sin(basePitch)+heightMax*Math.cos(basePitch)
  const fitScale=Math.min(.94*W/widthAtFit,Math.max(H*.6,H-106*ratio)/heightAtFit)
- const scale=cam.zoom*(detail?Math.min(W*.90/(cam.side*1.42),H*.83/cam.extent):cam.allAngles?Math.min(.95*W,H-105*ratio)/diameter:fitScale)
+ const scale=cam.zoom*(cam.joint?Math.min(W/100,H/76):detail?Math.min(W*.90/(cam.side*1.42),H*.83/cam.extent):cam.allAngles?Math.min(.95*W,H-105*ratio)/diameter:fitScale)
  const X=W*(.5+cam.panX)-center[0]*scale,Y=H*(.5+cam.panY)-center[1]*scale-(detail?0:8*ratio)
- for(const [a,b,c,light,t] of faces){
+ for(const [a,b,c,light,t,shadeColor] of faces){
  const x0=a[0]*scale+X,y0=a[1]*scale+Y,x1=b[0]*scale+X,y1=b[1]*scale+Y,x2=c[0]*scale+X,y2=c[1]*scale+Y
  const xMin=Math.max(0,Math.ceil(Math.min(x0,x1,x2))),xMax=Math.min(W-1,Math.floor(Math.max(x0,x1,x2)))
  const yMin=Math.max(0,Math.ceil(Math.min(y0,y1,y2))),yMax=Math.min(H-1,Math.floor(Math.max(y0,y1,y2)))
@@ -114,7 +161,7 @@ function paint(canvas,meshes,s,cam,detail,focus,showCuts,fast=false){
  if(xMin>xMax||yMin>yMax||Math.abs(det)<1e-8)continue
  const ax=(y1-y2)/det,ay=(x2-x1)/det,bx=(y2-y0)/det,by=(x0-x2)/det
  const height=G.trayHeight(s,t)
- const tint=cam.color?colors[t.index%colors.length]:'#f9f8f4'
+ const tint=shadeColor || (cam.color?colors[t.index%colors.length]:'#f9f8f4')
  const [red,green,blue]=[1,3,5].map(i=>parseInt(tint.slice(i,i+2),16))
  for(let y=yMin;y<=yMax;y++){
  let u=(xMin-x2)*ax+(y-y2)*ay,v=(xMin-x2)*bx+(y-y2)*by
@@ -137,7 +184,44 @@ function paint(canvas,meshes,s,cam,detail,focus,showCuts,fast=false){
  ctx.putImageData(frame,0,0)
 }
 function camera(detail=false){return {yaw:detail?.59:.35,pitch:detail?.69:.93,zoom:1,panX:0,panY:0,fitYaw:null,fitPitch:null,allAngles:false,solo:detail,color:true}}
+const macro=camera(true)
+let lastProfile,cornerSample
+function renderCorner(fast=false){
+ const focus=state.mode==='bento'?0:Math.max(0,selected)
+ const r=G.layout(state)[focus],el=$('corner')
+ if(!r||r.w<20||r.d<20||!Number.isFinite(state.wall)){el.hidden=true;$('readout').textContent='Select a tray';return}
+ el.hidden=false
+ const opt=G.rounding(state,r),h=G.trayHeight(state,r)
+ const key=JSON.stringify([r.w,r.d,h,state.wall,state.base,state.lip,opt])
+ if(key!==lastProfile){
+ // Keep the actual radii and thicknesses. Shorten only the straight wall for the detail sample.
+ const side=Math.min(r.w,r.d,Math.max(23,opt.corner+12,opt.bottom+12,state.wall*3+8))
+ const height=Math.min(h,Math.max(side*.55,opt.bottom+opt.rim+3,state.base+opt.rim+3))
+ const source=G.roundedBlank(r.w,r.d,height,state.wall,state.base,state.lip,opt)
+ const polygons=G.intersection(source,G.box(-1,-1,-1,side+1.001,side+1.001,height+2))
+ cornerSample={polygons,side,mid:height/2,extent:Math.hypot(side*1.414,height)*.90}
+ lastProfile=key
+ }
+ const {polygons,side,mid,extent}=cornerSample
+ Object.assign(macro,{side,mid,extent})
+ $('readout').textContent=(state.mode==='bento'?'Bento':'Tray '+(focus+1))+' · Corner sample · Drag to rotate'
+ paint(el,[{polygons,offset:[r.x,r.y,0],tray:focus}],state,macro,true,focus,false,fast)
+}
+
 function printerUI(){
+ state.lip=Math.min(state.lip,state.wall/2);$("lip").value=state.lip;
+ $('wall').value=$('thick').value=$('wallSlide').value=state.wall
+ $('radius').value=$('cornerRadius').value=state.cornerRadius
+ $('radiusSlide').max=Math.max(35,state.cornerRadius)
+ $('radiusSlide').value=state.cornerRadius
+ for(const [key,id,max] of [['rimRadius','rimSlide',Math.max(.1,Math.floor(state.wall*5+.0001)/10)],['bottomRadius','bottomSlide',250]]){
+ state[key]=Math.max(0,Math.min(max,state[key]))
+ $(key).max=max
+ $(id).max=key==='rimRadius'?max:Math.min(250,Math.max(25,state[key],Math.floor(state.height/2)))
+ $(key).value=$(id).value=state[key]
+ $(key).disabled=$(id).disabled=key==='bottomRadius'&&!state.bottomEnabled
+ }
+
  const name=Object.hasOwn(presets,state.printer)?state.printer:'custom'
  $('machine').value=name
  for(const k of ['bedX','bedY','bedZ'])$(k).disabled=name!=='custom'
@@ -162,7 +246,7 @@ function updatePieces(errors,reset){
  }
  $('piece').innerHTML=html;$('piece').value='0'
  $('piecesBar').hidden=n<2&&!list.some(r=>r.turn)
- $('pieceNote').textContent=list.filter(r=>r.nx*r.ny>1||r.turn).map(r=>(state.mode==='bento'?'Bento':'Tray '+(r.index+1))+' · '+(r.nx*r.ny)+' piece'+(r.nx*r.ny>1?'s':'')+(r.turn?' (rotated)':'')).join('   /   ')
+ $('pieceNote').textContent=list.filter(r=>r.nx*r.ny>1||r.turn).map(r=>(state.mode==='bento'?'Bento':'Tray '+(r.index+1))+(r.nx*r.ny>1?' splits into ':' · ')+(r.nx*r.ny)+' piece'+(r.nx*r.ny>1?'s':'')+(r.turn?' (rotated)':'')).join('   /   ')
  if(errors.length&&view==='3d')setView('2d')
  }
  formats()
@@ -251,7 +335,92 @@ for(const [id,axis] of [['addVertical','v'],['addHorizontal','h']])$(id).onclick
 $('removeDivider').onclick=()=>{ensureDividers();state.dividers.splice(selectedDivider,1);selectedDivider=Math.max(0,selectedDivider-1);update();};
 $('applyGrid').onclick=()=>{delete state.dividers;ensureDividers();selectedDivider=0;update();toast('Rows and columns applied. Dividers can now be edited.');};
 
- sync();update();
+for(const [id,key] of [['rimSlide','rimRadius'],['bottomSlide','bottomRadius']]){
+ $(id).oninput=()=>{
+ if($(id).disabled)return
+ state[key]=Number($(id).value)
+ update()
+ }
+}
+for(const [id,key] of [['thick','wall'],['wallSlide','wall'],['radius','cornerRadius'],['radiusSlide','cornerRadius']]){
+ $(id)[id.endsWith('Slide')?'oninput':'onchange']=()=>{
+ const n=Number($(id).value)
+ if(n>=(key==='wall'?1:0)&&n<=(key==='wall'?6:250))state[key]=n
+ update()
+ }
+}
 
+bindOrbit("corner",macro,renderCorner);$("corner").ondblclick=()=>{Object.assign(macro,camera(true));renderCorner()};window.addEventListener("resize",()=>renderCorner());
+// Generate a small split sample with the export engine, independent of drawer size.
+const jointView={...camera(),yaw:-.27,pitch:1.07,side:68,mid:11,extent:68,joint:true}
+let sampleKey='',sampleParts=[],sampleState,tabDetail=false,assembled=false,sampleTimer
+function drawJoint(fast=false){
+ const canvas=$('jointPreview')
+ if(!sampleParts.length||!canvas.getContext)return
+ const gap=assembled?0:Math.max(8,sampleState.joints?sampleState.jointDepth+4:0)
+ jointView.gap=gap; jointView.pivot=tabDetail?[37,55-sampleState.wall,11]:null
+ const meshes=sampleParts.map((part,i)=>({...part,offset:[part.offset[0]+(i?gap:-gap)/2,part.offset[1]+13,0],shade:i?'#fff1d7':'#ff8039'}))
+ paint(canvas,meshes,sampleState,jointView,true,0,false,fast)
+}
+function resetJoint(){
+ tabDetail=false;$('tabDetail').setAttribute('aria-pressed','false');$('tabDetail').classList.remove('active')
+ Object.assign(jointView,{yaw:-.27,pitch:1.07,zoom:1,panX:0,panY:0})
+ drawJoint()
+}
+function syncJoint(){
+ for(const key of ['base','jointWidth','jointDepth','tolerance']){
+  const disabled=key==='tolerance'?!state.joints&&!state.wallTabs:key!=='base'&&!state.joints
+  $(key).disabled=$(key+'Slide').disabled=disabled
+  $(key+'Slide').value=$(key).value=state[key]
+ }
+ $('lipRow').hidden=state.rimRadius>0
+ $('tabDetail').disabled=!state.wallTabs
+ if(!state.wallTabs&&tabDetail)resetJoint()
+ $('snapRow').hidden=!state.wallTabs
+ if($('construction').hidden||!$('jointPreview').getContext)return
+ const {wall,base,joints,wallTabs,snapLock,jointWidth,jointDepth,tolerance,lip,rimRadius}=state
+ const model={wall,base,joints,wallTabs,snapLock,jointWidth,jointDepth,tolerance,lip,rimRadius,
+  width:68,depth:42,clearance:0,height:22,bedMargin:0,bedX:55,bedY:55,bedZ:55,
+  cornerRadius:2,bottomEnabled:false,bottomRadius:0,mode:'individual',trays:[{x:0,y:0,w:68,d:42}]}
+ const key=JSON.stringify(model)
+ if(key===sampleKey){if(sampleParts.length&&$('jointPreview').width===0)drawJoint();return}
+ sampleKey=key
+ clearTimeout(sampleTimer)
+ sampleTimer=setTimeout(async()=>{
+  try{
+   const meshes=await G.generateAsync(model)
+   if(key!==sampleKey)return
+   sampleState=model;sampleParts=meshes
+   $('jointNote').textContent='Sample seam · Drag to rotate · Scroll to zoom'
+   drawJoint()
+  }catch(e){
+   if(key!==sampleKey)return
+   sampleParts=[];$('jointPreview').width=1
+   $('jointNote').textContent=e.message
+  }
+ },65)
+}
+for(const k of ['base','jointWidth','jointDepth','tolerance']){
+ $(k+'Slide').oninput=()=>{if(!$(k+'Slide').disabled){state[k]=Number($(k+'Slide').value);update()}}
+}
+for(const id of ['apart','joined'])$(id).onclick=()=>{
+ assembled=id==='joined'
+ for(const button of ['apart','joined']){
+  $(button).classList.toggle('active',button===id)
+  $(button).setAttribute('aria-pressed',String(button===id))
+ }
+ drawJoint()
+}
+$('tabDetail').onclick=()=>{
+ if(tabDetail){resetJoint();return}
+ tabDetail=true
+ $('tabDetail').setAttribute('aria-pressed','true')
+ $('tabDetail').classList.add('active')
+ Object.assign(jointView,{yaw:.4,pitch:.52,zoom:2.5,panX:0,panY:0})
+ drawJoint()
+}
+bindOrbit('jointPreview',jointView,drawJoint)
+$('jointReset').onclick=$('jointPreview').ondblclick=resetJoint
+window.addEventListener('resize',()=>drawJoint())
 
-
+sync();update();

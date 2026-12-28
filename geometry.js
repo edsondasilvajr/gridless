@@ -169,25 +169,53 @@ function scoopSpec(s,r){
  const vertical=r.d>=r.w,L=vertical?r.d:r.w,N=vertical?r.ny:r.nx
  const H=trayHeight(s,r),opt=rounding(s,r)
  const lo=Math.max(opt.corner,s.wall)+2,hi=L-lo
- const floor=Math.max(s.base+3,opt.bottom+2,H*.22)
+ const maxDepth=Math.floor(H-Math.max(s.base+3,opt.bottom+2))
+ const depth=Math.min(maxDepth,Math.max(5,Number.isFinite(r.cutDepth)?r.cutDepth:Math.round(H*.78)))
+ const floor=H-depth
  let best=null
  for(let i=0;i<N;i++){
   const a=Math.max(lo,i*L/N+9),b=Math.min(hi,(i+1)*L/N-9)
-  const half=Math.min(59,L*.27,(b-a)/2)
+  const maxWidth=Math.floor(b-a)
+  const width=Math.min(maxWidth,Math.max(28,Number.isFinite(r.cutWidth)?r.cutWidth:Math.round(Math.min(118,L*.54))))
+  const half=width/2
   if(half<14||H-floor<5)continue
   const center=Math.min(b-half,Math.max(a+half,L*.6))
   const score=half-Math.abs(center-L*.6)*.12
-  if(!best||score>best.score)best={vertical,center,half,floor,score}
+  // Reserve a flat floor and a straight section between the two fillets.
+  const maxRadius=Math.floor(Math.min((width-4)/4,(depth-2)/2)*2)/2
+  const radius=Math.min(maxRadius,Math.max(0,Number.isFinite(r.cutRadius)?r.cutRadius:6))
+  if(!best||score>best.score)best={vertical,center,half,floor,score,maxWidth,maxDepth,width,depth,radius,maxRadius}
  }
  return best
 }
-function scoopTool(s,r,H){
- const {vertical,center,half,floor}=scoopSpec(s,r),points=[]
- for(let i=0;i<=32;i++){
-  const angle=Math.PI*i/32
-  points.push([center-half*Math.cos(angle),H+1-(H+1-floor)*Math.sin(angle)])
+// Profile in mm measured down from the top. Share these points with the side view.
+function cutProfile({half,depth,radius:R}){
+ if(!R)return [[half,0],[half,depth]]
+ const points=[]
+ for(let i=0;i<=12;i++){
+  const a=i*Math.PI/24
+  points.push([half-R*Math.sin(a),R*(1-Math.cos(a))])
  }
- return prism(points,-1,(vertical?r.w:r.d)+1).map(p=>polygon(p.v.map(([u,z,q])=>vertical?[q,u,z]:[u,r.d-q,z])))
+ for(let i=0;i<=12;i++){
+  const a=i*Math.PI/24
+  points.push([half-2*R+R*Math.cos(a),depth-R+R*Math.sin(a)])
+ }
+ return points
+}
+function scoopTool(s,r,H){
+ const spec=scoopSpec(s,r),{vertical,center,half}=spec
+ const levels=[[half,-1],...cutProfile(spec)]
+ const end=(vertical?r.w:r.d)+1
+ const out=[]
+ // Each end cap needs strips because the shoulder at the rim is concave.
+ for(let j=1;j<levels.length;j++){
+  const [a,y]=levels[j-1],[b,z]=levels[j]
+  const band=prism([[center-a,H-y],[center-b,H-z],[center+b,H-z],[center+a,H-y]],-1,end)
+  for(let i of [0,1,2,4])out.push(band[i])
+  if(j===1)out.push(band[5])
+  if(j===levels.length-1)out.push(band[3])
+ }
+ return out.map(p=>polygon(p.v.map(([u,z,q])=>vertical?[q,u,z]:[u,r.d-q,z])))
 }
 function layout(s){
  const W=s.width-2*s.clearance,D=s.depth-2*s.clearance
@@ -216,7 +244,7 @@ function printPart(p){
 let roundedEngine;
 async function generateAsync(s){
  const errors=validate(s);if(errors.length)throw Error(errors.join('\n'));
- if(!layout(s).some(r=>Object.values(rounding(s,r)).some(Boolean)))return generate(s);
+ if(!layout(s).some(r=>r.scoop||Object.values(rounding(s,r)).some(Boolean)))return generate(s);
  roundedEngine??=import('./vendor/manifold.mjs').then(async mod=>{const wasm=await mod.default();wasm.setup();return wasm;}).catch(e=>{roundedEngine=undefined;throw e;});
  return generate(s,await roundedEngine);
 }
@@ -243,7 +271,7 @@ function manifoldOperations(wasm){
 function generate(s,wasm){const errors=validate(s);if(errors.length)throw Error(errors.join('\n'));let parts=[];
  for(const r of layout(s)){const H=s.mode==='individual'?trayHeight(s,r):s.height,opt=rounding(s,r),rounded=Object.values(opt).some(Boolean);
  if(rounded&&!wasm)throw Error('Use generateAsync for rounded geometry.');
- const ops=rounded?manifoldOperations(wasm):null;
+ const ops=(rounded||r.scoop&&wasm)?manifoldOperations(wasm):null;
  try {
  const join=ops?.union??union,cut=ops?.difference??difference,meet=ops?.intersection??intersection,block=ops?.cube??box;
  const profile=roundedBlank(r.w,r.d,H,s.wall,s.base,s.lip,opt);
@@ -277,18 +305,22 @@ function generate(s,wasm){const errors=validate(s);if(errors.length)throw Error(
  const latch=(axis,edge,face,sign,male)=>{
  const {start,end,run}=snapSpec(s,r),mid=(start+end)/2,tg=Math.max(.1,s.tolerance)
  const xyz=([u,v,z])=>axis==='x'?[edge+u,face+sign*v,z]:[face+sign*v,edge+u,z]
- const extrude=(points,delta)=>{
+ const extrude=(points,delta,trim=false)=>{
  const a=points.map(xyz),b=points.map(t=>xyz(add(t,delta)))
  if(dot(cross(sub(a[1],a[0]),sub(a[2],a[0])),sub(b[0],a[0]))<0){a.reverse();b.reverse()}
  const faces=[polygon([...a].reverse()),polygon(b)]
  a.forEach((v,i)=>{const j=(i+1)%a.length;faces.push(polygon([v,a[j],b[j],b[i]]))})
  const shape=ops?ops.mesh(faces):faces
+ if(trim)return shape
  p=male?join(p,shape):cut(p,shape)
  }
  if(male){
- // Full-height root and continuous 1 mm tab. The tip has a 1 mm lead-in.
- extrude([[-1,-.25,0],[-1,tg+1,0],[-1,tg+1,end],[-1,-.25,end]],[1-s.tolerance/2,0,0])
- extrude([[-.8,tg,0],[5,tg,0],[6,tg,1],[6,tg,end-1],[5,tg,end],[-.8,tg,end]],[0,1,0])
+ // Blend the root into wall A and taper the free end toward wall B.
+ const reach=tg+1,back=1+reach+.25
+ extrude([[-back,-.25,0],[-s.tolerance/2,-.25,0],[-s.tolerance/2,reach,0],[-1,reach,0]],[0,0,end])
+ const plan=extrude([[-.8,tg,0],[6,tg,0],[5,reach,0],[-.8,reach,0]],[0,0,end],true)
+ const side=extrude([[-1,0,0],[5,0,0],[6,0,1],[6,0,end-1],[5,0,end],[-1,0,end]],[0,reach+.1,0],true)
+ p=join(p,meet(plan,side))
  extrude([[2.52,tg+.1,mid-run/2],[2.52,-.15,mid-run/2+.95],[2.52,-.15,mid+run/2-.95],[2.52,tg+.1,mid+run/2]],[.96,0,0])
  }else{
  const c=s.tolerance
@@ -296,7 +328,7 @@ function generate(s,wasm){const errors=validate(s);if(errors.length)throw Error(
  extrude([[2.32,.15,mid-run/2-.3],[2.32,-.32,mid-run/2+.2],[2.32,-.32,mid+run/2-.2],[2.32,.15,mid+run/2+.3]],[1.36,0,0])
  }
  }
- const lap=(axis,edge,face,inward,extra=0)=>{let points=[[-6-extra,-.5-extra],[6+extra,-.5-extra],[6+extra,.5+extra],[5.5+extra,1+extra],[-5.5-extra,1+extra],[-6-extra,.5+extra]];
+ const lap=(axis,edge,face,inward,extra=0)=>{let points=[[-6-extra,-.5-extra],[6+extra,-.5-extra],[6+extra,extra],[5+extra,1+extra],[-5-extra,1+extra],[-6-extra,extra]];
  let xy=points.map(([u,v])=>axis==='x'?[edge+u,face+inward*v]:[face+inward*v,edge+u]);
  let area=xy.reduce((a,p,i)=>a+p[0]*xy[(i+1)%xy.length][1]-xy[(i+1)%xy.length][0]*p[1],0);if(area<0)xy.reverse();
  const z0=Math.max(s.base,opt.bottom)+s.tolerance-extra,z1=H-Math.max(s.lip,opt.rim)-1+extra;
@@ -327,7 +359,7 @@ function zip(files){let chunks=[],central=[],offset=0;const enc=new TextEncoder(
  let size=central.reduce((s,a)=>s+a.length,0),end=new Uint8Array(22),e=new DataView(end.buffer);e.setUint32(0,0x06054b50,true);e.setUint16(8,files.length,true);e.setUint16(10,files.length,true);e.setUint32(12,size,true);e.setUint32(16,offset,true);let out=new Uint8Array(offset+size+22),o=0;for(let a of [...chunks,...central,end]){out.set(a,o);o+=a.length;}return out;
 }
 function threeMF(parts,assembled=false,project=null){let resources='',items='',x=0;parts.forEach((p,i)=>{if(!assembled)p=printPart(p);let ts=triangles(p.polygons),vs=[],faces=[],map=new Map();for(let t of ts){let ids=t.map(v=>{let key=v.join(',');if(!map.has(key)){map.set(key,vs.length);vs.push(v);}return map.get(key);});faces.push(`<triangle v1="${ids[0]}" v2="${ids[1]}" v3="${ids[2]}"/>`);}resources+=`<object id="${i+1}" type="model" name="${p.name}"><mesh><vertices>${vs.map(v=>`<vertex x="${v[0]}" y="${v[1]}" z="${v[2]}"/>`).join('')}</vertices><triangles>${faces.join('')}</triangles></mesh></object>`;let pos=assembled?p.offset:[x,0,0];items+=`<item objectid="${i+1}" transform="1 0 0 0 1 0 0 0 1 ${pos.join(' ')}"/>`;x+=p.size[0]+10;});return zip([...(project?[['Metadata/project.json',JSON.stringify(project,null,2)]]:[]),['[Content_Types].xml','<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="json" ContentType="application/json"/><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/></Types>'],['_rels/.rels','<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>'],['3D/3dmodel.model',`<?xml version="1.0" encoding="UTF-8"?><model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"><metadata name="Application">Gridless by Kakareco Lab</metadata><resources>${resources}</resources><build>${items}</build></model>`]]);}
-const API={printPart,cutleryPlan,scoopSpec,snapSpec,generateAsync,rounding,roundedBlank,dividers,trayHeight,validate,layout,generate,triangles,stl,zip,threeMF,box,prism,union,difference,intersection,blank};if(typeof module!=='undefined')module.exports=API;root.GridlessGeometry=API;
+const API={printPart,cutleryPlan,cutProfile,scoopSpec,snapSpec,generateAsync,rounding,roundedBlank,dividers,trayHeight,validate,layout,generate,triangles,stl,zip,threeMF,box,prism,union,difference,intersection,blank};if(typeof module!=='undefined')module.exports=API;root.GridlessGeometry=API;
 })(typeof window!=='undefined'?window:globalThis);
 
 
