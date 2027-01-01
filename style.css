@@ -239,3 +239,19 @@ input[type=checkbox]{width:16px;height:16px;accent-color:var(--ink);margin:0;cur
 #quick #modules{background:#22272a;color:white}
 #quick .check{flex-basis:100%}
 @media(max-width:480px){#moduleGrid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.routes{display:flex;border-radius:9px;background:#efefec;padding:4px;gap:4px}
+.routes button{flex:1;background:transparent;border-color:transparent}
+.routes button[aria-pressed=true]{background:#242528;color:white}
+#service{flex-basis:100%;min-width:0}
+.purchase{display:grid;grid-template-columns:1.15fr 1fr;gap:24px;padding:20px;background:#f6f6f2;border:1px solid var(--line);border-radius:12px}
+.purchase p,#metrics p{font-size:13px;color:#55595a;line-height:1.45;margin:8px 0}
+.purchase label{display:flex;align-items:center;gap:14px}
+.purchase select{flex:1}
+.purchase h2{margin:0}
+#quoteLines>div{display:flex;justify-content:space-between;gap:8px;padding:7px 0;font-size:14px}
+#quoteLines>div:last-child{border-top:1px solid var(--line);margin-top:6px;font-size:16px;font-weight:700;padding:12px 0}
+#pay{width:100%}
+#metrics{position:fixed;z-index:20;bottom:14px;right:14px;width:min(390px,92vw);padding:16px;background:white;box-shadow:0 4px 24px #12141730;border-radius:12px;border:1px solid var(--line)}
+#privacy{margin:12px 0}
+@media(max-width:700px){.routes{width:100%}.purchase{grid-template-columns:1fr;gap:8px;padding:14px}}
+.paymentStatus{padding:16px 24px;margin:0;background:#d5f4e8;overflow-wrap:anywhere}
