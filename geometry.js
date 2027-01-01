@@ -49,9 +49,9 @@ function roundedRing(w,d,z,inset,r){
  for(const [cx,cy,a] of [[w-inset-R,inset+R,-Math.PI/2],[w-inset-R,d-inset-R,0],[inset+R,d-inset-R,Math.PI/2],[inset+R,inset+R,Math.PI]])for(let i=0;i<=6;i++){
  const q=a+i*Math.PI/12;out.push([cx+R*Math.cos(q),cy+R*Math.sin(q),z]);}
  return out;}
-function roundedBlank(w,d,H,t,b,lip,opt,exterior=false){
+function roundedBlank(w,d,H,t,b,lip,opt,exterior=false,force=false){
  const {corner:C,rim:T,bottom:B}=opt;
- if(!C&&!T&&!B)return blank(w,d,H,t,b,lip);
+ if(!force&&!C&&!T&&!B)return blank(w,d,H,t,b,lip);
  const rings=[];
  const push=(z,inset,r)=>rings.push(roundedRing(w,d,z,inset,r));
  // External lower curve: circular profile, with first 45 degrees replaced
@@ -130,6 +130,10 @@ function validate(s){const errors=[];for(const k of ['width','depth','height','b
  }
  }
  }
+ }
+ if(!errors.length&&root.GridlessStudio)for(const r of layout(s)){
+ const message=root.GridlessStudio.check(s,r,trayHeight(s,r),rounding(s,r))
+ if(message)errors.push('Tray '+(r.index+1)+': '+message)
  }
  return errors;
 }
@@ -244,7 +248,7 @@ function printPart(p){
 let roundedEngine;
 async function generateAsync(s){
  const errors=validate(s);if(errors.length)throw Error(errors.join('\n'));
- if(!layout(s).some(r=>r.scoop||Object.values(rounding(s,r)).some(Boolean)))return generate(s);
+ if(!layout(s).some(r=>r.mark||r.stack||r.insert||r.pattern||r.scoop||Object.values(rounding(s,r)).some(Boolean)))return generate(s);
  roundedEngine??=import('./vendor/manifold.mjs').then(async mod=>{const wasm=await mod.default();wasm.setup();return wasm;}).catch(e=>{roundedEngine=undefined;throw e;});
  return generate(s,await roundedEngine);
 }
@@ -266,21 +270,22 @@ function manifoldOperations(wasm){
   for(let i=0;i<t.length;i+=3){const pts=[vertex(t[i]),vertex(t[i+1]),vertex(t[i+2])],p=polygon(pts,1e-14);if(p)out.push(p);}
   return out;
  };
- return {mesh,cube,toPolygons,union:(a,b)=>take(a.add(b)),difference:(a,b)=>take(a.subtract(b)),intersection:(a,b)=>take(a.intersect(b)),release(){for(const m of allocated)m.delete();}};
+ return {take,mesh,cube,toPolygons,union:(a,b)=>take(a.add(b)),difference:(a,b)=>take(a.subtract(b)),intersection:(a,b)=>take(a.intersect(b)),release(){for(const m of allocated)m.delete();}};
 }
 function generate(s,wasm){const errors=validate(s);if(errors.length)throw Error(errors.join('\n'));let parts=[];
- for(const r of layout(s)){const H=s.mode==='individual'?trayHeight(s,r):s.height,opt=rounding(s,r),rounded=Object.values(opt).some(Boolean);
+ for(const original of layout(s))for(const r of (original.stack?root.GridlessStudio.levels(original,s,trayHeight(s,original),rounding(s,original)):[original])){const H=s.mode==='individual'?trayHeight(s,r):s.height,opt=rounding(s,r),rounded=Object.values(opt).some(Boolean);
  if(rounded&&!wasm)throw Error('Use generateAsync for rounded geometry.');
- const ops=(rounded||r.scoop&&wasm)?manifoldOperations(wasm):null;
+ const ops=(rounded||(r.stack||r.insert||r.pattern||r.mark||r.scoop)&&wasm)?manifoldOperations(wasm):null;
  try {
  const join=ops?.union??union,cut=ops?.difference??difference,meet=ops?.intersection??intersection,block=ops?.cube??box;
- const profile=roundedBlank(r.w,r.d,H,s.wall,s.base,s.lip,opt);
+ const profile=roundedBlank(r.w,r.d,H,s.wall,s.base,s.lip,opt,false,!!ops);
  let solid=ops?ops.mesh(profile):profile;
+ if(r.stack||r.insert||r.pattern||r.mark)solid=root.GridlessStudio.detail(wasm,ops,solid,r,s,H,opt);
  if(r.scoop){
   const tool=scoopTool(s,r,H)
   solid=cut(solid,ops?ops.mesh(tool):tool)
  }
- const envelope=ops&&(s.mode==='bento'||s.wallTabs&&(r.nx>1||r.ny>1))?ops.mesh(roundedBlank(r.w,r.d,H,s.wall,s.base,s.lip,opt,true)):null;
+ const envelope=ops&&(s.mode==='bento'||s.wallTabs&&(r.nx>1||r.ny>1))?ops.mesh(roundedBlank(r.w,r.d,H,s.wall,s.base,s.lip,opt,true,true)):null;
  if(s.mode==='bento')for(const d of dividers(s)){
   const v=d.axis==='v',inset=rounded?Math.min(s.wall/4,.25):0;
   // Overlap with both floor and wall to make a solid even along curved profiles.
@@ -340,7 +345,7 @@ function generate(s,wasm){const errors=validate(s);if(errors.length)throw Error(
  if(!p.length)throw Error("A print piece is empty. Check the cut and rounding sizes.");
  const min=[Infinity,Infinity,Infinity],max=[-Infinity,-Infinity,-Infinity];
  for(const f of p)for(const v of f.v)for(let k=0;k<3;k++){min[k]=Math.min(min[k],v[k]);max[k]=Math.max(max[k],v[k]);}
- parts.push({name:`${s.mode==='bento'?'bento':'tray-'+(r.index+1)}_${ix+1}-${iy+1}`,polygons:p.map(f=>{const v=f.v.map(v=>sub(v,min));return ops?{...f,v,w:dot(f.n,v[0]),indexedTriangle:true}:polygon(v);}),offset:[r.x+min[0],r.y+min[1],min[2]],size:sub(max,min),tray:r.index,ix,iy,turn:r.turn,number:parts.length+1});
+ parts.push({name:`${s.mode==='bento'?'bento':'tray-'+(r.index+1)}_${ix+1}-${iy+1}${r.lower?"-lower":r.upper?"-upper":""}`,polygons:p.map(f=>{const v=f.v.map(v=>sub(v,min));return ops?{...f,v,w:dot(f.n,v[0]),indexedTriangle:true}:polygon(v);}),offset:[r.x+min[0],r.y+min[1],min[2]+(r.z||0)],size:sub(max,min),tray:r.index,ix,iy,turn:r.turn,number:parts.length+1});
  }
  }finally{ops?.release();}
  }return parts;

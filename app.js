@@ -5,7 +5,7 @@ const defaults={"bedMargin":2,"trayGap":0.5,"cornerRadius":5,"rimRadius":0.8,"bo
 let state=structuredClone(defaults),selected=0,selectedDivider=0,view='2d',parts=null,drag=null,orbit=camera(),timer,buildSerial=0;
 const radiusKeys=['cornerRadius','rimRadius','bottomRadius'];
 const keys=['bedMargin','width','depth','height','clearance','bedX','bedY','bedZ','wall','base','lip','tolerance','cols','rows','drawerHeight','jointWidth','jointDepth','trayGap',...radiusKeys];
-function hydrate(raw){if(!raw||raw.version!==1||!['individual','bento'].includes(raw.mode)||!Array.isArray(raw.trays)||raw.trays.length>50)throw Error('This is not a supported Gridless project.');let s={...defaults};for(let k of keys){if(raw[k]===undefined){if(k==='bedMargin'){s[k]=1;continue;}if(k==='drawerHeight'){s[k]=raw.height;continue;}if(k==='trayGap'||k==='cornerRadius'||k==='rimRadius'){s[k]=0;continue;}if(['jointWidth','jointDepth','bottomRadius'].includes(k))continue;}if(typeof raw[k]!=='number'||!Number.isFinite(raw[k]))throw Error('Invalid project value: '+k);s[k]=raw[k];}if(raw.bottomEnabled!==undefined&&typeof raw.bottomEnabled!=='boolean')throw Error('Invalid bottom rounding setting.');s.bottomEnabled=raw.bottomEnabled??false;s.mode=raw.mode;s.printer=typeof raw.printer==='string'?raw.printer:'custom';s.joints=!!raw.joints;s.wallTabs=!!raw.wallTabs;s.snapLock=s.wallTabs&&raw.snapLock===true;s.trays=raw.trays.map(t=>({x:t.x,y:t.y,w:t.w,d:t.d,scoop:t.scoop===true,...Object.fromEntries(['height',...radiusKeys,'bottomEnabled','cutWidth','cutDepth','cutRadius'].filter(k=>t[k]!==undefined).map(k=>[k,t[k]]))}));if(raw.dividers!==undefined){if(!Array.isArray(raw.dividers)||raw.dividers.length>40||!raw.dividers.every(d=>['h','v'].includes(d.axis)&&[d.x,d.y,d.length].every(Number.isFinite)))throw Error('Invalid dividers.');s.dividers=raw.dividers.map(d=>({axis:d.axis,x:d.x,y:d.y,length:d.length}));}if(!s.trays.every(t=>Object.entries(t).every(([k,v])=>(k==='bottomEnabled'||k==='scoop')?typeof v==='boolean':Number.isFinite(v))))throw Error('Invalid tray dimensions.');return s;}
+function hydrate(raw){if(!raw||raw.version!==1||!['individual','bento'].includes(raw.mode)||!Array.isArray(raw.trays)||raw.trays.length>50)throw Error('This is not a supported Gridless project.');let s={...defaults};for(let k of keys){if(raw[k]===undefined){if(k==='bedMargin'){s[k]=1;continue;}if(k==='drawerHeight'){s[k]=raw.height;continue;}if(k==='trayGap'||k==='cornerRadius'||k==='rimRadius'){s[k]=0;continue;}if(['jointWidth','jointDepth','bottomRadius'].includes(k))continue;}if(typeof raw[k]!=='number'||!Number.isFinite(raw[k]))throw Error('Invalid project value: '+k);s[k]=raw[k];}if(raw.bottomEnabled!==undefined&&typeof raw.bottomEnabled!=='boolean')throw Error('Invalid bottom rounding setting.');s.bottomEnabled=raw.bottomEnabled??false;s.mode=raw.mode;s.printer=typeof raw.printer==='string'?raw.printer:'custom';s.joints=!!raw.joints;s.wallTabs=!!raw.wallTabs;s.snapLock=s.wallTabs&&raw.snapLock===true;s.trays=raw.trays.map(t=>({x:t.x,y:t.y,w:t.w,d:t.d,scoop:t.scoop===true,...Object.fromEntries(['height',...radiusKeys,'bottomEnabled','cutWidth','cutDepth','cutRadius'].filter(k=>t[k]!==undefined).map(k=>[k,t[k]]))}));if(raw.dividers!==undefined){if(!Array.isArray(raw.dividers)||raw.dividers.length>40||!raw.dividers.every(d=>['h','v'].includes(d.axis)&&[d.x,d.y,d.length].every(Number.isFinite)))throw Error('Invalid dividers.');s.dividers=raw.dividers.map(d=>({axis:d.axis,x:d.x,y:d.y,length:d.length}));}if(!s.trays.every(t=>Object.entries(t).every(([k,v])=>(k==='bottomEnabled'||k==='scoop')?typeof v==='boolean':Number.isFinite(v))))throw Error('Invalid tray dimensions.');if(window.GridlessStudio)s.trays.forEach((r,i)=>Object.assign(r,window.GridlessStudio.read(raw.trays[i])));s.smart=raw.smart!==false;return s;}
 try{let saved=localStorage.getItem('gridless-project');if(saved)state=hydrate(JSON.parse(saved));}catch(e){}
 function persist(){try{localStorage.setItem('gridless-project',JSON.stringify(state));}catch(e){}}
 function sync(){state.printer=Object.hasOwn(presets,state.printer)&&presets[state.printer].join()===[state.bedX,state.bedY,state.bedZ].join()?state.printer:"custom";for(let k of keys)$(k).value=state[k];$('joints').checked=state.joints;$('wallTabs').checked=state.wallTabs;$('bottomEnabled').checked=state.bottomEnabled;$('bottomRadius').disabled=!state.bottomEnabled;}
@@ -13,11 +13,11 @@ function toast(msg){$('toast').textContent=msg;$('toast').classList.add('visible
 function update(invalidate=true){printerUI();if(invalidate){parts=null;buildSerial++;persist();}const W=state.width-2*state.clearance,D=state.depth-2*state.clearance,errors=G.validate(state);$('errors').textContent=[...new Set(errors)].join('\n');$('errors').hidden=!errors.length;$('export').disabled=!!errors.length;$('view3d').disabled=!!errors.length;
  for(let m of ['individual','bento'])$(m).classList.toggle('active',state.mode===m);$('bentoControls').hidden=state.mode!=='bento';$('trayEditor').hidden=state.mode!=='individual';$('dividerEditor').hidden=state.mode!=='bento';$('modeHelp').textContent=state.mode==='bento'?'Drag a divider to move it or either end to resize it.':'Move and resize separate trays inside your drawer.';
  $('dimensions').textContent=`${state.width} × ${state.depth} × ${state.drawerHeight} mm`;$('usable').textContent=`${W} × ${D}`;$('fitGap').disabled=state.mode!=='individual'||!(state.trayGap>0)||!errors.some(e=>e.includes('closer than the tray gap'));
- $('trayCount').textContent=state.mode==='bento'?G.dividers(state).length:state.trays.length;$('countLabel').textContent=state.mode==='bento'?'dividers':'individual trays';$('partCount').textContent=errors.length?'—':G.layout(state).reduce((n,r)=>n+r.nx*r.ny,0);
- syncJoint();if($("corner").getContext&&!errors.length)renderCorner();updatePieces(errors,invalidate);drawLayout();drawTrayEditor();drawDividerEditor();if(view==='3d'&&!errors.length)buildPreview();}
+ $('trayCount').textContent=state.mode==='bento'?G.dividers(state).length:state.trays.length;$('countLabel').textContent=state.mode==='bento'?'dividers':'individual trays';$('partCount').textContent=errors.length?'—':G.layout(state).reduce((n,r)=>n+(r.stack?2:r.nx*r.ny),0);
+ window.studioUI?.refresh(errors);syncJoint();if($("corner").getContext&&!errors.length)renderCorner();updatePieces(errors,invalidate);drawLayout();drawTrayEditor();drawDividerEditor();if(view==='3d'&&!errors.length)buildPreview();}
 function drawLayout(){let W=state.width-2*state.clearance,D=state.depth-2*state.clearance;if(!Number.isFinite(W)||!Number.isFinite(D)||W<=0||D<=0)return;if(!drag)$('layout').setAttribute('viewBox',GridlessEditor.bounds(state.mode==='individual'?state.trays:[],W,D).join(' '));let html=`<rect x="-6" y="-6" width="${W+12}" height="${D+12}" rx="5" fill="#b5b9bb" stroke="#41464c" stroke-width="2"/><rect width="${W}" height="${D}" rx="2" fill="#fcfcf9"/>`;let rs=state.mode==='bento'?[{x:0,y:0,w:W,d:D}]:state.trays;let labelSize=Math.max(10,Math.min(W,D)/21);
  rs.forEach((r,i)=>{let font=Math.min(labelSize,r.w/6.6,r.d/3),invalid=state.mode==='individual'&&!validTray(r,i),c=invalid?'#ec8e83':state.mode==='bento'?'#f8f5ef':colors[i%colors.length],sel=state.mode==='individual'&&selected===i,{corner}=G.rounding(state,r);html+=`<g data-tray="${i}"><rect class="tray-shape" data-action="move" x="${r.x}" y="${r.y}" width="${r.w}" height="${r.d}" rx="${corner}" fill="${c}" stroke="${invalid?'#ba2929':sel?'#141619':'#41464c'}" stroke-width="${sel?2:1}"/><rect x="${r.x+state.wall}" y="${r.y+state.wall}" width="${Math.max(0,r.w-state.wall*2)}" height="${Math.max(0,r.d-state.wall*2)}" rx="${Math.max(0,corner-state.wall)}" fill="#ffffff0a" pointer-events="none"/>`;
- if(state.mode==='individual'){html+=`<text x="${r.x+r.w/2}" y="${r.y+r.d/2-font*.28}" text-anchor="middle" font-size="${font}" fill="#17181c" font-weight="600">Tray ${i+1}</text><text x="${r.x+r.w/2}" y="${r.y+r.d/2+font*.98}" text-anchor="middle" font-size="${Math.min(font*.82,r.w/((String(r.w).length+String(r.d).length+String(G.trayHeight(state,r)).length+6)*.67))}" fill="#303339">${r.w} × ${r.d} × ${G.trayHeight(state,r)}</text>`;
+ if(state.mode==='individual'){html+=`<text x="${r.x+r.w/2}" y="${r.y+r.d/2-font*.28}" text-anchor="middle" font-size="${r.moduleName?Math.min(font,r.w/(r.moduleName.length*.65+1)):font}" fill="#17181c" font-weight="600">${r.moduleName||'Tray '+(i+1)}</text><text x="${r.x+r.w/2}" y="${r.y+r.d/2+font*.98}" text-anchor="middle" font-size="${Math.min(font*.82,r.w/((String(r.w).length+String(r.d).length+String(G.trayHeight(state,r)).length+6)*.67))}" fill="#303339">${r.w} × ${r.d} × ${G.trayHeight(state,r)}</text>`;
  for(const [action,x,y,w,h] of [['n',r.x+8,r.y-3,r.w-16,6],['s',r.x+8,r.y+r.d-3,r.w-16,6],['w',r.x-3,r.y+8,6,r.d-16],['e',r.x+r.w-3,r.y+8,6,r.d-16],...(sel?[['nw',r.x-5,r.y-5,10,10],['ne',r.x+r.w-5,r.y-5,10,10],['sw',r.x-5,r.y+r.d-5,10,10],['se',r.x+r.w-5,r.y+r.d-5,10,10]]:[])])html+=`<rect data-action="${action}" x="${x}" y="${y}" width="${w}" height="${h}" rx="2" fill="#191b1f" fill-opacity="${sel?(action.length===1?.32:1):0}" style="cursor:${action}-resize"/>`;}
 
  html+='</g>';});
@@ -25,7 +25,7 @@ function drawLayout(){let W=state.width-2*state.clearance,D=state.depth-2*state.
  if($('showCuts').checked&&!G.validate(state).length)for(let r of G.layout(state)){for(let i=1;i<r.nx;i++){let x=r.x+r.w*i/r.nx;html+=`<path d="M ${x} ${r.y} V ${r.y+r.d}" stroke="#854321" stroke-width="1.4" stroke-dasharray="5 4" pointer-events="none"/>`;}for(let i=1;i<r.ny;i++){let y=r.y+r.d*i/r.ny;html+=`<path d="M ${r.x} ${y} H ${r.x+r.w}" stroke="#854321" stroke-width="1.4" stroke-dasharray="5 4" pointer-events="none"/>`;}}
  for(const guide of guides)html+=guide.axis==='x'?`<path d="M ${guide.value} -20 V ${D+20}" stroke="#b04bcb" stroke-dasharray="4 3" pointer-events="none"/>`:`<path d="M -20 ${guide.value} H ${W+20}" stroke="#b04bcb" stroke-dasharray="4 3" pointer-events="none"/>`;
  $('layout').innerHTML=html;}
-function drawTrayEditor(){$('trayList').innerHTML=state.trays.map((t,i)=>`<button class="tray-card ${selected===i?'active':''}" data-select="${i}" style="--tray:${colors[i%colors.length]}">Tray ${i+1}${t.scoop?' · Cutlery':''} · ${t.w} × ${t.d} × ${G.trayHeight(state,t)}</button>`).join('');let r=state.trays[selected];for(let [id,k] of [['tx','x'],['ty','y'],['tw','w'],['td','d']]){$(id).disabled=!r;$(id).value=r?r[k]:'';}$('th').disabled=!r;$('th').value=r?G.trayHeight(state,r):'';$('th').max=Math.min(state.drawerHeight,state.bedZ);$('remove').disabled=!r;
+function drawTrayEditor(){$('trayList').innerHTML=state.trays.map((t,i)=>`<button class="tray-card ${selected===i?'active':''}" data-select="${i}" style="--tray:${colors[i%colors.length]}">Tray ${i+1}${t.moduleName?' · '+t.moduleName:''}${t.scoop?' · Cutlery':''} · ${t.w} × ${t.d} × ${G.trayHeight(state,t)}</button>`).join('');let r=state.trays[selected];for(let [id,k] of [['tx','x'],['ty','y'],['tw','w'],['td','d']]){$(id).disabled=!r;$(id).value=r?r[k]:'';}$('th').disabled=!r;$('th').value=r?G.trayHeight(state,r):'';$('th').max=Math.min(state.drawerHeight,state.bedZ);$('remove').disabled=!r;
  const own=!!r&&[...radiusKeys,'bottomEnabled'].some(k=>r[k]!==undefined);
  showCut(r);$('scoop').disabled=!r;$('scoop').checked=!!r?.scoop;$('trayRounding').disabled=!r;$('trayRounding').checked=own;$('trayRoundingFields').hidden=!own;
  for(const k of radiusKeys)$('tray-'+k).value=r?.[k]??state[k];
@@ -37,7 +37,7 @@ function validTray(r,index){let W=state.width-2*state.clearance,D=state.depth-2*
 let guides=[],lastEdgeClick=null;
 function overlapsNotice(){toast('Keep trays inside the drawer without overlapping.');}
 for(let k of keys)$(k).addEventListener('change',()=>{state[k]=Number($(k).value);if(['drawerHeight','bedZ'].includes(k)){state.height=Math.min(state.height,state.drawerHeight,state.bedZ);for(const t of state.trays)if(t.height!==undefined)t.height=Math.min(t.height,state.drawerHeight,state.bedZ);sync();}if(k==='height'){state.height=Math.min(state.height,state.drawerHeight,state.bedZ);sync();}update();});$('wallTabs').onchange=()=>{state.wallTabs=$('wallTabs').checked;update();};$('joints').onchange=()=>{state.joints=$('joints').checked;update();};for(let m of ['individual','bento'])$(m).onclick=()=>{state.mode=m;update();};
-for(let [id,k] of [['tx','x'],['ty','y'],['tw','w'],['td','d']])$(id).onchange=()=>{let r={...state.trays[selected],[k]:Number($(id).value)};if(![r.x,r.y,r.w,r.d].every(Number.isFinite)||r.w<20||r.d<20){toast('Minimum tray size is 20 mm.');drawTrayEditor();return;}state.trays[selected]=r;update();};
+for(let [id,k] of [['tx','x'],['ty','y'],['tw','w'],['td','d']])$(id).onchange=()=>{let r={...state.trays[selected],[k]:Number($(id).value)};if(![r.x,r.y,r.w,r.d].every(Number.isFinite)||r.w<20||r.d<20){toast('Minimum tray size is 20 mm.');drawTrayEditor();return;}if(window.GridlessStudio&&state.smart!==false&&['w','d'].includes(k)){const old=state.trays[selected];state.trays=window.GridlessStudio.resize(state.trays,selected,k==='w'?'e':'s',r.w-old.w,r.d-old.d,state.width-2*state.clearance,state.depth-2*state.clearance,state.trayGap,true,false,0).trays;}else state.trays[selected]=r;update();};
 $('bottomEnabled').onchange=()=>{state.bottomEnabled=$('bottomEnabled').checked;sync();update();};
 $('scoop').onchange=()=>{
  const r=state.trays[selected];if(!r)return
@@ -89,8 +89,8 @@ $('fitGap').onclick=()=>{const trays=GridlessEditor.fitGap(state.trays,state.tra
  state.trays=trays;update();toast('Tray sizes adjusted. Positions kept.');
 };
  $('trayList').onclick=e=>{let b=e.target.closest('[data-select]');if(b){selected=Number(b.dataset.select);update(false);}};
- $('layout').onpointerdown=e=>{if(state.mode==='bento'){const el=e.target.closest('[data-divider-action]'),group=e.target.closest('[data-divider]');if(!el||!group)return;ensureDividers();selectedDivider=Number(group.dataset.divider);drag={kind:'divider',id:e.pointerId,action:el.dataset.dividerAction,start:point(e),old:{...state.dividers[selectedDivider]}};}else{let el=e.target.closest('[data-action]'),group=e.target.closest('[data-tray]');if(!el||!group)return;selected=Number(group.dataset.tray);const edge=el.dataset.action,now=Date.now();if(['n','s','e','w'].includes(edge)){if(lastEdgeClick&&lastEdgeClick.index===selected&&lastEdgeClick.edge===edge&&now-lastEdgeClick.time<450&&Math.hypot(e.clientX-lastEdgeClick.x,e.clientY-lastEdgeClick.y)<5){lastEdgeClick=null;drag=null;state.trays[selected]=GridlessEditor.expand(state.trays[selected],edge,state.trays.filter((_,i)=>i!==selected),state.width-2*state.clearance,state.depth-2*state.clearance,state.trayGap);update();return;}lastEdgeClick={index:selected,edge,time:now,x:e.clientX,y:e.clientY};}else lastEdgeClick=null;drag={kind:'tray',id:e.pointerId,action:el.dataset.action,start:point(e),old:{...state.trays[selected]}};}$('layout').setPointerCapture(e.pointerId);update(false);};
- $('layout').onpointermove=e=>{if(!drag)return;const p=point(e),dx=p.x-drag.start.x,dy=p.y-drag.start.y,W=state.width-2*state.clearance,D=state.depth-2*state.clearance;if(Math.abs(dx)+Math.abs(dy)>1)lastEdgeClick=null;if(drag.kind==='divider')state.dividers[selectedDivider]=GridlessEditor.dividerTransform(drag.old,drag.action,dx,dy,W,D,state.wall);else{const result=GridlessEditor.transform(drag.old,drag.action,dx,dy,state.trays.filter((_,i)=>i!==selected),W,D,e.altKey?0:6,state.trayGap);state.trays[selected]=result.rect;guides=result.guides;}update();};
+ $('layout').onpointerdown=e=>{if(state.mode==='bento'){const el=e.target.closest('[data-divider-action]'),group=e.target.closest('[data-divider]');if(!el||!group)return;ensureDividers();selectedDivider=Number(group.dataset.divider);drag={kind:'divider',id:e.pointerId,action:el.dataset.dividerAction,start:point(e),old:{...state.dividers[selectedDivider]}};}else{let el=e.target.closest('[data-action]'),group=e.target.closest('[data-tray]');if(!el||!group)return;selected=Number(group.dataset.tray);const edge=el.dataset.action,now=Date.now();if(['n','s','e','w'].includes(edge)){if(lastEdgeClick&&lastEdgeClick.index===selected&&lastEdgeClick.edge===edge&&now-lastEdgeClick.time<450&&Math.hypot(e.clientX-lastEdgeClick.x,e.clientY-lastEdgeClick.y)<5){lastEdgeClick=null;drag=null;state.trays[selected]=GridlessEditor.expand(state.trays[selected],edge,state.trays.filter((_,i)=>i!==selected),state.width-2*state.clearance,state.depth-2*state.clearance,state.trayGap);update();return;}lastEdgeClick={index:selected,edge,time:now,x:e.clientX,y:e.clientY};}else lastEdgeClick=null;drag={kind:'tray',initial:state.trays.slice(),id:e.pointerId,action:el.dataset.action,start:point(e),old:{...state.trays[selected]}};}$('layout').setPointerCapture(e.pointerId);update(false);};
+ $('layout').onpointermove=e=>{if(!drag)return;const p=point(e),dx=p.x-drag.start.x,dy=p.y-drag.start.y,W=state.width-2*state.clearance,D=state.depth-2*state.clearance;if(Math.abs(dx)+Math.abs(dy)>1)lastEdgeClick=null;if(drag.kind==='divider')state.dividers[selectedDivider]=GridlessEditor.dividerTransform(drag.old,drag.action,dx,dy,W,D,state.wall);else if(window.GridlessStudio){const result=window.GridlessStudio.resize(drag.initial,selected,drag.action,dx,dy,W,D,state.trayGap,state.smart!==false,e.altKey);state.trays=result.trays;guides=result.guides;}else{const result=GridlessEditor.transform(drag.old,drag.action,dx,dy,state.trays.filter((_,i)=>i!==selected),W,D,e.altKey?0:6,state.trayGap);state.trays[selected]=result.rect;guides=result.guides;}update();};
  $('layout').onpointerup=$('layout').onpointercancel=()=>{drag=null;guides=[];drawLayout();};
  $('layout').ondblclick=e=>{if(state.mode!=='individual')return;const el=e.target.closest('[data-action]'),group=e.target.closest('[data-tray]');if(!el||!group||!['n','s','e','w'].includes(el.dataset.action))return;selected=Number(group.dataset.tray);state.trays[selected]=GridlessEditor.expand(state.trays[selected],el.dataset.action,state.trays.filter((_,i)=>i!==selected),state.width-2*state.clearance,state.depth-2*state.clearance,state.trayGap);update();};
  $('th').onchange=()=>{const h=Number($('th').value),max=Math.min(state.drawerHeight,state.bedZ);if(!Number.isFinite(h)||h<=state.base+2){toast('Height must exceed the base by more than 2 mm.');drawTrayEditor();return;}state.trays[selected].height=Math.min(h,max);if(h>max)toast('Tray height limited to '+max+' mm.');update();};
@@ -98,7 +98,7 @@ $('fitGap').onclick=()=>{const trays=GridlessEditor.fitGap(state.trays,state.tra
  $('addTray').onclick=()=>{if(state.trays.length>=50){toast('Maximum 50 trays.');return;}let W=state.width-2*state.clearance,D=state.depth-2*state.clearance;for(let size of [100,60,30])for(let y=0;y<=D-size;y+=2)for(let x=0;x<=W-size;x+=2){let r={x,y,w:size,d:size};if(validTray(r,-1)){state.trays.push(r);selected=state.trays.length-1;update();return;}}toast('No free space. Resize or remove an existing tray first.');};
  $('remove').onclick=()=>{state.trays.splice(selected,1);selected=Math.min(selected,state.trays.length-1);update();};
  $('showCuts').onchange=()=>{drawLayout();if(view==='3d')render3d();};
- function setView(v){if(v==='2d'){$('piece').value='0';formats()}view=v;$('layout').style.display=v==='2d'?'':'none';$('preview').hidden=v!=='3d';$('view2d').classList.toggle('active',v==='2d');$('view3d').classList.toggle('active',v==='3d');$('hint').textContent=v==='2d'?'Drag freely • Double-click an edge to expand • Alt disables snap':'Drag to orbit • Scroll to zoom • Actual exported geometry';if(v==='3d')buildPreview();}
+ function setView(v){if(v==='2d'){$('piece').value='0';formats()}view=v;$('layout').style.display=v==='2d'?'':'none';$('preview').hidden=v!=='3d';$('view2d').classList.toggle('active',v==='2d');$('view3d').classList.toggle('active',v==='3d');$('hint').textContent=v==='2d'?'Drag freely • Double-click an edge to expand • Alt disables snap':'Drag a handle to edit · Drag background to orbit · Scroll to zoom';window.studioUI?.clear();if(v==='3d')buildPreview();}
  $('view2d').onclick=()=>setView('2d');$('view3d').onclick=()=>setView('3d');$('resetView').onclick=()=>{Object.assign(orbit,camera());if(view==='3d')render3d();else drawLayout();};
  async function getParts(){if(parts)return parts;const id=buildSerial,snapshot=structuredClone(state);$('busy').hidden=false;await new Promise(r=>setTimeout(r,40));try{const generated=await G.generateAsync(snapshot);if(id===buildSerial)parts=generated;return generated;}finally{$('busy').hidden=true;}}
  async function buildPreview(){try{await getParts();render3d();}catch(e){toast(e.message);}}
@@ -109,7 +109,7 @@ function paint(canvas,meshes,s,cam,detail,focus,showCuts,fast=false){
  const ratio=Math.min(fast?1.25:2,Math.sqrt((fast?560000:2000000)/(box.width*box.height)))
  const W=canvas.width=Math.round(box.width*ratio),H=canvas.height=Math.round(box.height*ratio)
  const ctx=canvas.getContext('2d'),frame=ctx.createImageData(W,H),pixels=frame.data
- const depth=new Float32Array(W*H).fill(-Infinity)
+ const hits=canvas===$('preview')&&s===state?new Uint16Array(W*H):null;const depth=new Float32Array(W*H).fill(-Infinity)
  const layout=G.layout(s),r=layout[focus]||layout[0]
  if(!r)return
  const angle=cam.yaw,co=Math.cos(angle),si=Math.sin(angle),sp=Math.sin(cam.pitch),cp=Math.cos(cam.pitch)
@@ -169,7 +169,7 @@ function paint(canvas,meshes,s,cam,detail,focus,showCuts,fast=false){
  if(u<-.000001||v<-.000001||u+v>1.000001)continue
  const i=y*W+x,d=u*a[2]+v*b[2]+(1-u-v)*c[2]
  if(d<depth[i])continue
- depth[i]=d
+ depth[i]=d;if(hits)hits[i]=t.index+1
  const dx=(x-X)/scale,dy=(y-Y)/scale,l=dy*sp+d*cp
  const px=co*dx+si*l-t.x,py=-si*dx+co*l-t.y,z=-dy*cp+d*sp
  const edge=Math.max(0,Math.min(px,t.w-px,py,t.d-py)-s.wall)
@@ -182,6 +182,7 @@ function paint(canvas,meshes,s,cam,detail,focus,showCuts,fast=false){
  }
  }
  ctx.putImageData(frame,0,0)
+ if(hits)window.studioUI?.handles({project,X,Y,scale,W,H,co,si,sp,cp,hits,box})
 }
 function camera(detail=false){return {yaw:detail?.59:.35,pitch:detail?.69:.93,zoom:1,panX:0,panY:0,fitYaw:null,fitPitch:null,allAngles:false,solo:detail,color:true}}
 const macro=camera(true)
@@ -240,13 +241,13 @@ function updatePieces(errors,reset){
  if(reset){
  const list=errors.length?[]:G.layout(state)
  let html='<option value="0">Show all pieces</option><option value="separate">Separate pieces · 3D</option>',n=0
- for(const r of list)for(let y=0;y<r.ny;y++)for(let x=0;x<r.nx;x++){
+ for(const r of list)for(let y=0;y<(r.stack?2:r.ny);y++)for(let x=0;x<r.nx;x++){
   n++
-  html+='<option value="'+n+'">Piece '+n+' · '+(state.mode==='bento'?'Bento':'Tray '+(r.index+1))+(r.turn?' · rotated':'')+'</option>'
+  html+='<option value="'+n+'">Piece '+n+' · '+(state.mode==='bento'?'Bento':'Tray '+(r.index+1))+(r.stack?(y?' · upper':' · lower'):'')+(r.turn?' · rotated':'')+'</option>'
  }
  $('piece').innerHTML=html;$('piece').value='0'
  $('piecesBar').hidden=n<2&&!list.some(r=>r.turn)
- $('pieceNote').textContent=list.filter(r=>r.nx*r.ny>1||r.turn).map(r=>(state.mode==='bento'?'Bento':'Tray '+(r.index+1))+(r.nx*r.ny>1?' splits into ':' · ')+(r.nx*r.ny)+' piece'+(r.nx*r.ny>1?'s':'')+(r.turn?' (rotated)':'')).join('   /   ')
+ $('pieceNote').textContent=list.filter(r=>r.nx*r.ny>1||r.turn||r.stack).map(r=>r.stack?'Tray '+(r.index+1)+' · 2 levels':(state.mode==='bento'?'Bento':'Tray '+(r.index+1))+(r.nx*r.ny>1?' splits into ':' · ')+(r.nx*r.ny)+' piece'+(r.nx*r.ny>1?'s':'')+(r.turn?' (rotated)':'')).join('   /   ')
  if(errors.length&&view==='3d')setView('2d')
  }
  formats()
@@ -257,7 +258,7 @@ function formats(){
  if(!opts)return
  opts[0].textContent=one?'STL · single piece':'STL files · ZIP'
  opts[1].textContent=one?'3MF · single piece':'3MF · separate pieces'
- opts[2].disabled=one
+ if(opts[3])opts[3].disabled=one;if(one&&$('format').value==='plates')$('format').value='3mf';opts[2].disabled=one
  if(one&&$('format').value==='assembly')$('format').value='3mf'
 }
 $('piece').onchange=()=>{formats();Object.assign(orbit,camera());setView('3d')}
@@ -272,12 +273,12 @@ function render3d(fast=false){
  const layout=G.layout(state),gap=24
  let maxW=0,maxD=0,rows=[],offset=0
  for(const r of layout){
- rows.push(offset);offset+=r.d+(r.ny-1)*gap+gap
+ rows.push(offset);offset+=(r.stack?2*r.d+2*gap:r.d+r.ny*gap)
  maxW=Math.max(maxW,r.w+(r.nx-1)*gap)
  }
  const expanded=parts.map(p=>{
  const r=layout[p.tray],origin=p.offset
- return {...p,offset:[origin[0]-r.x+p.ix*gap,origin[1]-r.y+rows[p.tray]+p.iy*gap,origin[2]],tray:0}
+ return {...p,offset:[origin[0]-r.x+p.ix*gap,origin[1]-r.y+rows[p.tray]+p.iy*gap+(r.stack&&origin[2]>0?r.d+gap:0),r.stack?0:origin[2]],tray:0}
  })
  const height=Math.max(...layout.map(r=>G.trayHeight(state,r)))
  const spread={...state,mode:'individual',trays:[{x:0,y:0,w:maxW,d:offset-gap,height}]}
@@ -322,8 +323,9 @@ bindOrbit('preview',orbit,render3d)
 window.addEventListener('resize',()=>render3d())
 
  function download(name,data,type){let a=document.createElement('a'),url=URL.createObjectURL(new Blob([data],{type}));a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),10000);}
- $('save').onclick=()=>{download('gridless-project.json',JSON.stringify(state,null,2),'application/json');toast('Project saved.');};$('load').onclick=()=>$('file').click();$('file').onchange=async()=>{try{const f=$('file').files[0];if(!f)return;if(f.size>100000)throw Error('Project file is too large.');const next=hydrate(JSON.parse(await f.text()));state=next;selected=0;sync();update();toast('Project opened.');}catch(e){toast(e.message);}$('file').value='';};
+ $('save').onclick=()=>{download('gridless-project.json',JSON.stringify(state,null,2),'application/json');toast('Project saved.');};$('load').onclick=()=>$('file').click();$('file').onchange=async()=>{try{const f=$('file').files[0];if(!f)return;if(f.size>6000000)throw Error('Project file is too large.');const next=hydrate(JSON.parse(await f.text()));state=next;selected=0;sync();update();toast('Project opened.');}catch(e){toast(e.message);}$('file').value='';};
  $('export').onclick=async()=>{try{$('export').disabled=true;const pick=Number($('piece').value)||0,snapshot=structuredClone(state),format=$('format').value,stamp=new Date().toISOString().replace(/[:.]/g,'-');await new Promise(r=>setTimeout(r,0));const generated=await G.generateAsync(snapshot),ps=pick?[generated[pick-1]]:generated;
+if(format==='plates'&&window.GridlessStudio){window.studioUI.plates(ps,snapshot);return}
 if(!ps[0])throw Error('Choose a valid piece.');
 if(pick&&format==='zip'){download('gridless-piece-'+pick+'-'+ps[0].name+'.stl',G.stl(ps[0]),'model/stl');toast('Piece '+pick+' exported.');return;}if(format==='zip'){const readme=`Gridless by Kakareco Lab\nAll dimensions are in millimetres. Print flat, open side up.\nDovetails assemble vertically, through the base. Fit has not been physically tested; print a joint sample first.\nPrint volume: ${snapshot.bedX} x ${snapshot.bedY} x ${snapshot.bedZ}\nWall ${snapshot.wall}; base ${snapshot.base}; joint clearance ${snapshot.tolerance}\n\nPieces:\n${ps.map(p=>`Piece ${p.number} · ${p.name}: ${G.printPart(p).size.map(n=>n.toFixed(2)).join(' x ')} mm; assembly position ${p.offset.map(n=>n.toFixed(2)).join(', ')}`).join('\n')}`;download('gridless-'+stamp+'-print-parts.zip',G.zip([...ps.map(p=>[p.name+'.stl',G.stl(p)]),['assembly.txt',readme],['project.json',JSON.stringify(snapshot,null,2)]]),'application/zip');}else download('gridless-'+stamp+(pick?'-piece-'+pick+'.3mf':format==='assembly'?'-assembled.3mf':'-parts.3mf'),G.threeMF(ps,format==='assembly'&&!pick,snapshot),'model/3mf');toast(ps.length===1?'One piece exported.':ps.length+' pieces exported.');}catch(e){toast(e.message);}finally{$('export').disabled=!!G.validate(state).length;}};
 
