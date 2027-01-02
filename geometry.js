@@ -91,6 +91,27 @@ function trayHeight(s,r){return r.height??s.height;}
 function validateRounding(r){
  return ![['cornerRadius',250],['rimRadius',3],['bottomRadius',250]].some(([k,max])=>r[k]!==undefined&&(!Number.isFinite(r[k])||r[k]<0||r[k]>max))&&(r.bottomEnabled===undefined||typeof r.bottomEnabled==='boolean');
 }
+// Each slot is open at the top and at the handle end. Dimensions in mm.
+function knifePlan(s,r){
+ const v=r.d>=r.w,L=Math.max(r.w,r.d),W=Math.min(r.w,r.d),t=s.wall
+ const {corner,bottom}=rounding(s,r),n=v?r.ny:r.nx
+ const {knives:k=3,slotWidth:g=6,guardHeight:h=48,handleSpace:a=145}=r
+ const pitch=(W-2*t)/k,end=L-Math.max(t,corner,bottom)-2
+ const fail=error=>({error,rails:[]})
+ if(!Number.isInteger(k)||k<1||k>10||![g,h,a].every(Number.isFinite)||g<3||g>15||h<15||h>100||a<60||a>250)return fail('Use 1–10 slots, width 3–15, height 15–100 and handle space 60–250 mm.')
+ if(r.scoop||r.insert||r.stack||r.mark||r.pattern)return fail('Use a plain tray without cut-outs, inserts, stacking or surface details for knife channels.')
+ if((v?r.nx:r.ny)!==1)return fail('The short side must fit on one plate for knife channels.')
+ if(pitch<Math.max(32,g+2*t+2*bottom+6))return fail('Increase width or reduce knife count or base rounding.')
+ if(h+s.base>trayHeight(s,r))return fail('Increase tray height to at least '+(h+s.base)+' mm or lower the rails.')
+ if(end-t-a<80)return fail('Allow at least 80 mm for blades. Lengthen the tray or reduce handle space.')
+ const rails=[]
+ for(let i=0;i<k;i++)for(const side of [-1,1])for(let j=0;j<n;j++){
+  const x=t+(i+.5)*pitch+side*(g+t)/2-t/2
+  const y=Math.max(t+a,j*L/n+(j&&s.joints?jointSettings(s).depth+.5:0)),z=Math.min(end,(j+1)*L/n-(j<n-1?s.tolerance/2:0))
+  if(z-y>=4)rails.push(v?[x,y,t,z-y]:[y,x,z-y,t])
+ }
+ return {rails,h,pitch,span:end-t-a}
+}
 function validate(s){const errors=[];for(const k of ['width','depth','height','bedX','bedY','bedZ','wall','base'])if(!Number.isFinite(s[k])||s[k]<=0)errors.push('Invalid '+k);if(errors.length)return errors;
  if(!validateRounding(s))errors.push('Invalid global rounding settings.');
  if(s.width>1500||s.depth>1500||s.height>500)errors.push('Maximum drawer size: 1500 × 1500 × 500 mm.');
@@ -110,6 +131,7 @@ function validate(s){const errors=[];for(const k of ['width','depth','height','b
  if(s.mode==='individual')s.trays.forEach((r,i)=>{if(!validateRounding(r))errors.push('Invalid rounding settings for tray '+(i+1)+'.');const h=trayHeight(s,r);if(!Number.isFinite(h)||h<=s.base+2||h>Math.min(s.drawerHeight??500,s.bedZ))errors.push('Tray '+(i+1)+' height must exceed the base by 2 mm and fit the drawer / printer.');if(![r.x,r.y,r.w,r.d].every(Number.isFinite)||r.w<20||r.d<20||r.x<0||r.y<0||r.x+r.w>W+EPS||r.y+r.d>D+EPS)errors.push('Tray '+(i+1)+' is outside the drawer or too small.');for(let j=0;j<i;j++){let q=s.trays[j];const gap=s.trayGap??0;if(r.x<q.x+q.w+gap-EPS&&r.x+r.w>q.x-gap+EPS&&r.y<q.y+q.d+gap-EPS&&r.y+r.d>q.y-gap+EPS)errors.push('Trays '+(j+1)+' and '+(i+1)+' overlap or are closer than the tray gap.');}});
  if(s.mode==='individual'&&!s.trays.length)errors.push('Add at least one tray.');
  if(s.mode==='bento'&&!Array.isArray(s.dividers)&&(!Number.isInteger(s.cols)||!Number.isInteger(s.rows)||s.cols<1||s.rows<1||s.cols>8||s.rows>8||W/s.cols<20||D/s.rows<20))errors.push('Use 1–8 rows/columns with cells at least 20 mm wide.');if(s.mode==='bento'){if(s.dividers!==undefined&&!Array.isArray(s.dividers))errors.push('Invalid dividers.');else{const ds=dividers(s);if(ds.length>40)errors.push('Maximum 40 dividers.');ds.forEach((r,i)=>{const v=r.axis==='v',hw=s.wall/2;if(!['v','h'].includes(r.axis)||![r.x,r.y,r.length].every(Number.isFinite)||r.length<10||(v?(r.x-hw<s.wall-EPS||r.x+hw>W-s.wall+EPS||r.y<s.wall-EPS||r.y+r.length>D-s.wall+EPS):(r.y-hw<s.wall-EPS||r.y+hw>D-s.wall+EPS||r.x<s.wall-EPS||r.x+r.length>W-s.wall+EPS)))errors.push('Divider '+(i+1)+' is outside the inner organizer or too short.');});}}
+ if(!errors.length)for(const r of layout(s))if(r.knife){const plan=knifePlan(s,r);if(plan.error)errors.push('Tray '+(r.index+1)+': '+plan.error)}
  if(!errors.length)for(const r of layout(s))if(r.scoop&&!scoopSpec(s,r))errors.push('Tray '+(r.index+1)+' needs more room for finger access. Enlarge it or turn off the cut-out.')
  if(!errors.length&&s.wallTabs&&s.snapLock){
  for(const r of layout(s)){
@@ -248,7 +270,7 @@ function printPart(p){
 let roundedEngine;
 async function generateAsync(s){
  const errors=validate(s);if(errors.length)throw Error(errors.join('\n'));
- if(!layout(s).some(r=>r.mark||r.stack||r.insert||r.pattern||r.scoop||Object.values(rounding(s,r)).some(Boolean)))return generate(s);
+ if(!layout(s).some(r=>r.knife||r.mark||r.stack||r.insert||r.pattern||r.scoop||Object.values(rounding(s,r)).some(Boolean)))return generate(s);
  roundedEngine??=import('./vendor/manifold.mjs').then(async mod=>{const wasm=await mod.default();wasm.setup();return wasm;}).catch(e=>{roundedEngine=undefined;throw e;});
  return generate(s,await roundedEngine);
 }
@@ -275,12 +297,16 @@ function manifoldOperations(wasm){
 function generate(s,wasm){const errors=validate(s);if(errors.length)throw Error(errors.join('\n'));let parts=[];
  for(const original of layout(s))for(const r of (original.stack?root.GridlessStudio.levels(original,s,trayHeight(s,original),rounding(s,original)):[original])){const H=s.mode==='individual'?trayHeight(s,r):s.height,opt=rounding(s,r),rounded=Object.values(opt).some(Boolean);
  if(rounded&&!wasm)throw Error('Use generateAsync for rounded geometry.');
- const ops=(rounded||(r.stack||r.insert||r.pattern||r.mark||r.scoop)&&wasm)?manifoldOperations(wasm):null;
+ const ops=(rounded||(r.knife||r.stack||r.insert||r.pattern||r.mark||r.scoop)&&wasm)?manifoldOperations(wasm):null;
  try {
  const join=ops?.union??union,cut=ops?.difference??difference,meet=ops?.intersection??intersection,block=ops?.cube??box;
  const profile=roundedBlank(r.w,r.d,H,s.wall,s.base,s.lip,opt,false,!!ops);
  let solid=ops?ops.mesh(profile):profile;
  if(r.stack||r.insert||r.pattern||r.mark)solid=root.GridlessStudio.detail(wasm,ops,solid,r,s,H,opt);
+ if(r.knife){
+  const plan=knifePlan(s,r)
+  for(const [x,y,w,d] of plan.rails)solid=join(solid,block(x,y,s.base-.2,w,d,plan.h+.2))
+ }
  if(r.scoop){
   const tool=scoopTool(s,r,H)
   solid=cut(solid,ops?ops.mesh(tool):tool)
@@ -364,7 +390,5 @@ function zip(files){let chunks=[],central=[],offset=0;const enc=new TextEncoder(
  let size=central.reduce((s,a)=>s+a.length,0),end=new Uint8Array(22),e=new DataView(end.buffer);e.setUint32(0,0x06054b50,true);e.setUint16(8,files.length,true);e.setUint16(10,files.length,true);e.setUint32(12,size,true);e.setUint32(16,offset,true);let out=new Uint8Array(offset+size+22),o=0;for(let a of [...chunks,...central,end]){out.set(a,o);o+=a.length;}return out;
 }
 function threeMF(parts,assembled=false,project=null){let resources='',items='',x=0;parts.forEach((p,i)=>{if(!assembled)p=printPart(p);let ts=triangles(p.polygons),vs=[],faces=[],map=new Map();for(let t of ts){let ids=t.map(v=>{let key=v.join(',');if(!map.has(key)){map.set(key,vs.length);vs.push(v);}return map.get(key);});faces.push(`<triangle v1="${ids[0]}" v2="${ids[1]}" v3="${ids[2]}"/>`);}resources+=`<object id="${i+1}" type="model" name="${p.name}"><mesh><vertices>${vs.map(v=>`<vertex x="${v[0]}" y="${v[1]}" z="${v[2]}"/>`).join('')}</vertices><triangles>${faces.join('')}</triangles></mesh></object>`;let pos=assembled?p.offset:[x,0,0];items+=`<item objectid="${i+1}" transform="1 0 0 0 1 0 0 0 1 ${pos.join(' ')}"/>`;x+=p.size[0]+10;});return zip([...(project?[['Metadata/project.json',JSON.stringify(project,null,2)]]:[]),['[Content_Types].xml','<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="json" ContentType="application/json"/><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/></Types>'],['_rels/.rels','<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>'],['3D/3dmodel.model',`<?xml version="1.0" encoding="UTF-8"?><model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"><metadata name="Application">Gridless by Kakareco Lab</metadata><resources>${resources}</resources><build>${items}</build></model>`]]);}
-const API={printPart,cutleryPlan,cutProfile,scoopSpec,snapSpec,generateAsync,rounding,roundedBlank,dividers,trayHeight,validate,layout,generate,triangles,stl,zip,threeMF,box,prism,union,difference,intersection,blank};if(typeof module!=='undefined')module.exports=API;root.GridlessGeometry=API;
+const API={knifePlan,printPart,cutleryPlan,cutProfile,scoopSpec,snapSpec,generateAsync,rounding,roundedBlank,dividers,trayHeight,validate,layout,generate,triangles,stl,zip,threeMF,box,prism,union,difference,intersection,blank};if(typeof module!=='undefined')module.exports=API;root.GridlessGeometry=API;
 })(typeof window!=='undefined'?window:globalThis);
-
-
