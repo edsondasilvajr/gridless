@@ -95,22 +95,41 @@ function validateRounding(r){
 function knifePlan(s,r){
  const v=r.d>=r.w,L=Math.max(r.w,r.d),W=Math.min(r.w,r.d),t=s.wall
  const {corner,bottom}=rounding(s,r),n=v?r.ny:r.nx
- const {knives:k=3,slotWidth:g=6,guardHeight:h=48,handleSpace:a=145}=r
- const pitch=(W-2*t)/k,end=L-Math.max(t,corner,bottom)-2
- const fail=error=>({error,rails:[]})
+ const {knives:k=6,slotWidth:g=6,guardHeight:h=58,handleSpace:a=145}=r
+ const inset=Math.max(t+2.5,bottom+.5),pitch=(W-2*inset)/k,end=L-Math.max(t,corner,bottom)-1
+ const fail=error=>({error,slots:[]})
  if(!Number.isInteger(k)||k<1||k>10||![g,h,a].every(Number.isFinite)||g<3||g>15||h<15||h>100||a<60||a>250)return fail('Use 1–10 slots, width 3–15, height 15–100 and handle space 60–250 mm.')
  if(r.scoop||r.insert||r.stack||r.mark||r.pattern)return fail('Use a plain tray without cut-outs, inserts, stacking or surface details for knife channels.')
  if((v?r.nx:r.ny)!==1)return fail('The short side must fit on one plate for knife channels.')
- if(pitch<Math.max(32,g+2*t+2*bottom+6))return fail('Increase width or reduce knife count or base rounding.')
- if(h+s.base>trayHeight(s,r))return fail('Increase tray height to at least '+(h+s.base)+' mm or lower the rails.')
+ if(pitch<Math.max(20,g+10))return fail('Increase width or reduce knife count or base rounding.')
+ if(h+s.base>trayHeight(s,r))return fail('Increase tray height to at least '+(h+s.base)+' mm or lower the block.')
  if(end-t-a<80)return fail('Allow at least 80 mm for blades. Lengthen the tray or reduce handle space.')
- const rails=[]
- for(let i=0;i<k;i++)for(const side of [-1,1])for(let j=0;j<n;j++){
-  const x=t+(i+.5)*pitch+side*(g+t)/2-t/2
-  const y=Math.max(t+a,j*L/n+(j&&s.joints?jointSettings(s).depth+.5:0)),z=Math.min(end,(j+1)*L/n-(j<n-1?s.tolerance/2:0))
-  if(z-y>=4)rails.push(v?[x,y,t,z-y]:[y,x,z-y,t])
+ const start=t+a,span=end-start,step=start+.42*span,slots=[]
+ for(let i=0;i<k;i++)slots.push({x:inset+(i+.5)*pitch,y:start+(i%2?.23*span:0)})
+ const center=inset+(k===1?.22:Math.floor(k/2))*pitch
+ return {slots,h,pitch,span:span-5,step,v,W,inset,start,end,g,center,keyWidth:k===1?.28*pitch:pitch-g-3}
+}
+// Extrude two convex side profiles, then cut the alternating blade slots.
+function knifeBlock(plan,ops,base){
+ const {slots,h,step,v,W,inset,start,end,g}=plan
+ function tier(y,z){
+  const r=Math.min(9,z*.4),pts=[[y,-.2],[end,-.2],[end,z]]
+  for(let i=0;i<=12;i++){const a=i*Math.PI/24;pts.push([y+r-r*Math.sin(a),z-r+r*Math.cos(a)])}
+  const faces=prism(pts,inset,W-inset).map(f=>{
+   const vs=f.v.map(([u,z,x])=>v?[x,u,z+base]:[u,x,z+base])
+   return polygon(v?vs:vs.reverse())
+  })
+  return ops.mesh(faces)
  }
- return {rails,h,pitch,span:end-t-a}
+ let body=ops.union(tier(start,.45*h),tier(step,h))
+ for(const [i,{x,y}] of slots.entries()){
+  const r=g/2,pts=[]
+  for(const [cy,offset] of [[end-5-r,0],[i%2?y+r:start-1,Math.PI]])
+   for(let j=0;j<=16;j++){const a=offset+j*Math.PI/16;pts.push([x+r*Math.cos(a),cy+r*Math.sin(a)])}
+  const shape=v?pts:pts.map(([x,y])=>[y,x]).reverse()
+  body=ops.difference(body,ops.mesh(prism(shape,base-1,base+h+1)))
+ }
+ return body
 }
 function validate(s){const errors=[];for(const k of ['width','depth','height','bedX','bedY','bedZ','wall','base'])if(!Number.isFinite(s[k])||s[k]<=0)errors.push('Invalid '+k);if(errors.length)return errors;
  if(!validateRounding(s))errors.push('Invalid global rounding settings.');
@@ -303,10 +322,8 @@ function generate(s,wasm){const errors=validate(s);if(errors.length)throw Error(
  const profile=roundedBlank(r.w,r.d,H,s.wall,s.base,s.lip,opt,false,!!ops);
  let solid=ops?ops.mesh(profile):profile;
  if(r.stack||r.insert||r.pattern||r.mark)solid=root.GridlessStudio.detail(wasm,ops,solid,r,s,H,opt);
- if(r.knife){
-  const plan=knifePlan(s,r)
-  for(const [x,y,w,d] of plan.rails)solid=join(solid,block(x,y,s.base-.2,w,d,plan.h+.2))
- }
+ const knife=r.knife?knifePlan(s,r):null
+ if(knife)solid=join(solid,knifeBlock(knife,ops,s.base))
  if(r.scoop){
   const tool=scoopTool(s,r,H)
   solid=cut(solid,ops?ops.mesh(tool):tool)
@@ -324,9 +341,9 @@ function generate(s,wasm){const errors=validate(s);if(errors.length)throw Error(
  let x0=r.w*ix/r.nx,x1=r.w*(ix+1)/r.nx,y0=r.d*iy/r.ny,y1=r.d*(iy+1)/r.ny,g=s.tolerance/2;
  let p=solid;if(r.nx!==1||r.ny!==1){const clip=block(x0+(ix?g:0),y0+(iy?g:0),-1,x1-x0-(ix?g:0)-(ix<r.nx-1?g:0),y1-y0-(iy?g:0)-(iy<r.ny-1?g:0),H+2);p=meet(solid,clip);}
  // Through-base dovetails: assembled vertically; clearance belongs to the female socket.
- const tab=(axis,edge,center,extra)=>{const span=axis==='x'?y1-y0:x1-x0, half=Math.min(span*jointSettings(s).ratio/2,(span-2*s.wall-4)/2), depth=jointSettings(s).depth;let pts=[[-1,-half*.65],[depth,-half],[depth,half],[-1,half*.65]];
+ const tab=(axis,edge,center,extra)=>{const through=knife&&edge+jointSettings(s).depth+s.tolerance+.5>knife.start;if(through)center=knife.center;let span=axis==='x'?y1-y0:x1-x0, half=Math.min(span*jointSettings(s).ratio/2,(span-2*s.wall-4)/2), depth=jointSettings(s).depth;if(through)half=Math.min(half,knife.keyWidth/2);let pts=[[-1,-half*.65],[depth,-half],[depth,half],[-1,half*.65]];
  // Offset each convex edge by the requested perpendicular clearance.
- if(extra){const lines=pts.map((p,i)=>{const q=pts[(i+1)%pts.length],dx=q[0]-p[0],dy=q[1]-p[1],len=Math.hypot(dx,dy),n=[dy/len,-dx/len];return {n,c:n[0]*p[0]+n[1]*p[1]+extra};});pts=lines.map((b,i)=>{const a=lines[(i+lines.length-1)%lines.length],det=a.n[0]*b.n[1]-a.n[1]*b.n[0];return [(a.c*b.n[1]-a.n[1]*b.c)/det,(a.n[0]*b.c-a.c*b.n[0])/det];});}let xy=pts.map(([u,v])=>axis==='x'?[edge+u,center+v]:[center-v,edge+u]);const shape=prism(xy,extra?-0.1:0,s.base+(extra?0.1:0));return ops?ops.mesh(shape):shape;};
+ if(extra){const lines=pts.map((p,i)=>{const q=pts[(i+1)%pts.length],dx=q[0]-p[0],dy=q[1]-p[1],len=Math.hypot(dx,dy),n=[dy/len,-dx/len];return {n,c:n[0]*p[0]+n[1]*p[1]+extra};});pts=lines.map((b,i)=>{const a=lines[(i+lines.length-1)%lines.length],det=a.n[0]*b.n[1]-a.n[1]*b.n[0];return [(a.c*b.n[1]-a.n[1]*b.c)/det,(a.n[0]*b.c-a.c*b.n[0])/det];});}let xy=pts.map(([u,v])=>axis==='x'?[edge+u,center+v]:[center-v,edge+u]);const shape=prism(xy,extra?-0.1:0,(through?H:s.base)+(extra?0.1:0));return ops?ops.mesh(shape):shape;};
  if(s.joints){if(ix<r.nx-1)p=join(p,meet(solid,tab('x',x1,(y0+y1)/2,0)));if(ix)p=cut(p,tab('x',x0,(y0+y1)/2,s.tolerance));if(iy<r.ny-1)p=join(p,meet(solid,tab('y',y1,(x0+x1)/2,0)));if(iy)p=cut(p,tab('y',y0,(x0+x1)/2,s.tolerance));}
  // Optional 1 mm internal wall laps, 6 mm overlap and 0.5 mm corner chamfers.
  // The mating wall has a clearance recess; tabs stop above the base and below the rim.

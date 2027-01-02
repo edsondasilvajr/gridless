@@ -19,7 +19,12 @@ function drawLayout(){let W=state.width-2*state.clearance,D=state.depth-2*state.
  rs.forEach((r,i)=>{let font=Math.min(labelSize,r.w/6.6,r.d/3),invalid=state.mode==='individual'&&!validTray(r,i),c=invalid?'#ec8e83':state.mode==='bento'?'#f8f5ef':colors[i%colors.length],sel=state.mode==='individual'&&selected===i,{corner}=G.rounding(state,r);html+=`<g data-tray="${i}"><rect class="tray-shape" data-action="move" x="${r.x}" y="${r.y}" width="${r.w}" height="${r.d}" rx="${corner}" fill="${c}" stroke="${invalid?'#ba2929':sel?'#141619':'#41464c'}" stroke-width="${sel?2:1}"/><rect x="${r.x+state.wall}" y="${r.y+state.wall}" width="${Math.max(0,r.w-state.wall*2)}" height="${Math.max(0,r.d-state.wall*2)}" rx="${Math.max(0,corner-state.wall)}" fill="#ffffff0a" pointer-events="none"/>`;
  if(r.knife&&state.mode==='individual'){
  const plan=G.knifePlan(state,G.layout(state)[i])
- for(const [x,y,w,d] of plan.rails)html+='<rect pointer-events="none" fill="#24433d" opacity=".65" x="'+(r.x+x)+'" y="'+(r.y+y)+'" width="'+w+'" height="'+d+'"/>'
+ if(!plan.error){
+  const {slots,v,W,inset,start,end,step,g}=plan
+  const box=(x,y,w,d,c)=>'<rect pointer-events="none" fill="'+c+'" x="'+(r.x+(v?x:y))+'" y="'+(r.y+(v?y:x))+'" width="'+(v?w:d)+'" height="'+(v?d:w)+'"/>'
+  html+=box(inset,start,W-2*inset,step-start,'#677f794d')+box(inset,step,W-2*inset,end-step,'#34595366')
+  for(const {x,y} of slots)html+=box(x-g/2,y,g,end-5-y,'#243934aa')
+ }
  }
  if(state.mode==='individual'){html+=`<text x="${r.x+r.w/2}" y="${r.y+r.d/2-font*.28}" text-anchor="middle" font-size="${r.moduleName?Math.min(font,r.w/(r.moduleName.length*.65+1)):font}" fill="#17181c" font-weight="600">${r.moduleName||'Tray '+(i+1)}</text><text x="${r.x+r.w/2}" y="${r.y+r.d/2+font*.98}" text-anchor="middle" font-size="${Math.min(font*.82,r.w/((String(r.w).length+String(r.d).length+String(G.trayHeight(state,r)).length+6)*.67))}" fill="#303339">${r.w} × ${r.d} × ${G.trayHeight(state,r)}</text>`;
  for(const [action,x,y,w,h] of [['n',r.x+8,r.y-3,r.w-16,6],['s',r.x+8,r.y+r.d-3,r.w-16,6],['w',r.x-3,r.y+8,6,r.d-16],['e',r.x+r.w-3,r.y+8,6,r.d-16],...(sel?[['nw',r.x-5,r.y-5,10,10],['ne',r.x+r.w-5,r.y-5,10,10],['sw',r.x-5,r.y+r.d-5,10,10],['se',r.x+r.w-5,r.y+r.d-5,10,10]]:[])])html+=`<rect data-action="${action}" x="${x}" y="${y}" width="${w}" height="${h}" rx="2" fill="#191b1f" fill-opacity="${sel?(action.length===1?.32:1):0}" style="cursor:${action}-resize"/>`;}
@@ -51,7 +56,7 @@ function overlapsNotice(){toast('Keep trays inside the drawer without overlappin
 for(let k of keys)$(k).addEventListener('change',()=>{state[k]=Number($(k).value);if(['drawerHeight','bedZ'].includes(k)){state.height=Math.min(state.height,state.drawerHeight,state.bedZ);for(const t of state.trays)if(t.height!==undefined)t.height=Math.min(t.height,state.drawerHeight,state.bedZ);sync();}if(k==='height'){state.height=Math.min(state.height,state.drawerHeight,state.bedZ);sync();}update();});$('wallTabs').onchange=()=>{state.wallTabs=$('wallTabs').checked;update();};$('joints').onchange=()=>{state.joints=$('joints').checked;update();};for(let m of ['individual','bento'])$(m).onclick=()=>{state.mode=m;update();};
 for(let [id,k] of [['tx','x'],['ty','y'],['tw','w'],['td','d']])$(id).onchange=()=>{let r={...state.trays[selected],[k]:Number($(id).value)};if(![r.x,r.y,r.w,r.d].every(Number.isFinite)||r.w<20||r.d<20){toast('Minimum tray size is 20 mm.');drawTrayEditor();return;}if(window.GridlessStudio&&state.smart!==false&&['w','d'].includes(k)){const old=state.trays[selected];state.trays=window.GridlessStudio.resize(state.trays,selected,k==='w'?'e':'s',r.w-old.w,r.d-old.d,state.width-2*state.clearance,state.depth-2*state.clearance,state.trayGap,true,false,0).trays;}else state.trays[selected]=r;update();};
 $('bottomEnabled').onchange=()=>{state.bottomEnabled=$('bottomEnabled').checked;sync();update();};
-const knifeDefaults={knives:3,slotWidth:6,guardHeight:48,handleSpace:145}
+const knifeDefaults={knives:6,slotWidth:6,guardHeight:58,handleSpace:145}
 $('knife').onchange=()=>{const r=state.trays[selected];if(r){r.knife=$('knife').checked;update()}}
 for(const key of Object.keys(knifeDefaults))$(key).onchange=()=>{const r=state.trays[selected];if(r){r[key]=Number($(key).value);update()}}
 $('scoop').onchange=()=>{
